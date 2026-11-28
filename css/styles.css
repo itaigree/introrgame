@@ -170,6 +170,8 @@ pre { margin: 0; }
 .btn:active:not(:disabled) { transform: translateY(1px); }
 .btn--grow { flex: 1 1 0; min-width: 0; }
 .btn--big { min-height: 54px; width: 100%; font-size: 17px; }
+.btn--wide { width: 100%; }
+.btn--icon { width: 52px; padding: 0; flex: none; }
 .btn--primary {
   background: var(--primary);
   color: #FFFFFF;
@@ -486,6 +488,7 @@ b { font-weight: 700; }
 .segments > span { height: 6px; border-radius: 3px; background: var(--border); }
 .segments > span.is-done { background: var(--primary); }
 .segments > span.is-current { background: var(--ink); }
+.segments > span.is-wrong { background: var(--danger); }
 
 /* ---------- Timer strip ---------- */
 
@@ -558,6 +561,8 @@ b { font-weight: 700; }
 .chip--level.lv-2 { background: var(--tint); color: var(--primary-dark); }
 .chip--level.lv-3 { background: var(--danger-soft); color: var(--danger); }
 .chip--streak { background: var(--streak-bg); color: var(--streak-ink); }
+.chip--right { background: var(--green-soft); color: var(--green-ink); }
+.chip--wrong { background: var(--danger-soft); color: var(--danger); }
 .bolt { fill: #C25A00; }
 
 .qtitle { font-weight: 800; font-size: 27px; line-height: 1.05; }
@@ -648,6 +653,29 @@ b { font-weight: 700; }
 .option[aria-pressed="true"] .option-letter { background: var(--primary); color: #FFFFFF; }
 .option[aria-pressed="true"] .option-value { font-weight: 700; }
 .option[aria-pressed="true"] .option-check { display: block; }
+
+/* Read-only options (looking at an answered question again). */
+.option--static { cursor: default; }
+.option--static.is-right,
+.option--static.is-wrong { border-width: 2px; padding-inline: 7px 13px; }
+.option--static.is-right { border-color: var(--primary); background: var(--tint-2); }
+.option--static.is-right .option-letter { background: var(--primary); color: #FFFFFF; }
+.option--static.is-right .option-value { font-weight: 700; }
+.option--static.is-wrong { border-color: var(--danger-border); background: var(--danger-soft); }
+.option--static.is-wrong .option-letter { background: var(--danger); color: #FFFFFF; }
+.option--static.is-wrong .option-value { color: var(--danger); text-decoration: line-through; }
+.option-mark {
+  margin-inline-start: auto;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.is-right .option-mark { color: var(--primary); }
+.is-wrong .option-mark { color: var(--danger); }
 
 /* ---------- Station story ---------- */
 
@@ -1363,7 +1391,7 @@ code.rr-code {
   .mistakes:hover { background: #FFF0C2; }
   button.station:hover:not([aria-disabled="true"]) { border-color: var(--primary-soft); }
   button.station--exam:hover:not([aria-disabled="true"]) { background: #1B2633; }
-  .option:hover { border-color: var(--primary-soft); }
+  button.option:hover { border-color: var(--primary-soft); }
   .result-row:hover { background: #F8F9FC; }
 }
 
