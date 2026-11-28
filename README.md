@@ -27,8 +27,12 @@ Progress is saved in each student's own browser (nothing is sent anywhere).
 - **Lab stations** (one per week) are all open: students practise whatever they want, in any order. Each run draws
   9 of the station's questions (3 easy, 3 medium, 3 hard), questions the student has never seen first, so playing a
   station again brings new questions. A run starts with 3 samples (lives).
+- **A run is saved after every answer:** leaving and coming back continues from the next question, and the arrow
+  buttons go back to the questions already answered (read-only: the code, the answer given, the explanation). When
+  the run is over (all 9 answered, or no samples left) the station opens its summary ("מה עשיתם בתחנה", each row
+  opens the question) and **"שאלות חדשות"** starts a new run. A new round drops the saved runs.
 - A wrong answer costs a sample and shows a step-by-step explanation of what R did, plus why that specific wrong
-  answer is tempting.
+  answer is tempting. **"הצגת השאלה שוב"** shows the code and the 4 options again, read-only.
 - **The cure %** grows with right answers and reaches 100% when every station has been completed. Then
   **"מתחילים מחדש עם שאלות חדשות"** starts a new round: the stations and the cure start over, and each station
   brings questions the student hasn't seen yet. What they solved, their mistakes and their exam record are kept.
