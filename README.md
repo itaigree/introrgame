@@ -19,6 +19,10 @@ Progress is saved in each student's own browser (nothing is sent anywhere).
 ## How the game works
 
 - **Lab stations** (one per topic) open one after the other. Each run starts with 3 samples (lives).
+- **Progress in a station is saved** after every answer: leaving and coming back continues from the next question,
+  and the arrow buttons go back to the questions already answered (read-only, with the answer given and the
+  explanation). A station run is reset only when it is over (all answered, or no samples left): its summary lists
+  what you did, and **"סבב חדש"** starts the station again with the same questions.
 - A wrong answer, or running out of time, costs a sample and shows a step-by-step explanation of what R did,
   plus why that specific wrong answer is tempting. **"הצגת השאלה שוב"** shows the code and the 4 options again,
   read-only (your answer and the right one are marked, nothing can be changed).

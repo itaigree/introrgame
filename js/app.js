@@ -222,6 +222,7 @@
       mistakes: [],
       attempts: {},
       stationsCleared: {},
+      stationRuns: {},
       cases: CFG.startCases,
       casesToday: { date: todayKey(), delta: 0 },
       daysPlayed: [],
@@ -259,6 +260,12 @@
     if (isObj(saved.stationsCleared)) {
       Object.keys(saved.stationsCleared).forEach((id) => { if (saved.stationsCleared[id] === true) s.stationsCleared[id] = true; });
     }
+    if (isObj(saved.stationRuns)) {
+      Object.keys(saved.stationRuns).forEach((sid) => {
+        const clean = cleanStationRun(sid, saved.stationRuns[sid]);
+        if (clean) s.stationRuns[sid] = clean;
+      });
+    }
     s.cases = count(saved.cases, s.cases);
     if (isObj(saved.casesToday) && typeof saved.casesToday.date === 'string' && Number.isFinite(saved.casesToday.delta)) {
       s.casesToday = { date: saved.casesToday.date, delta: Math.round(saved.casesToday.delta) };
@@ -272,6 +279,24 @@
     s.victoryShown = saved.victoryShown === true;
     s.sound = saved.sound !== false;
     return s;
+  }
+
+  // A saved station run, checked against the current question bank: questions that are gone are dropped.
+  // Shape: { qids: [question ids in play order], answers: { id: { chosen, timeout, hint } }, lives }
+  function cleanStationRun(sid, r) {
+    if (!STATIONS.some((st) => st.id === sid) || !isObj(r) || !Array.isArray(r.qids)) return null;
+    const qids = r.qids.filter((id, i, all) => Q_BY_ID.has(id) && Q_BY_ID.get(id).station === sid && all.indexOf(id) === i);
+    if (!qids.length) return null;
+    const answers = {};
+    if (isObj(r.answers)) {
+      qids.forEach((id) => {
+        const a = r.answers[id];
+        if (!isObj(a)) return;
+        const chosen = Number.isInteger(a.chosen) && a.chosen >= 0 && a.chosen <= 3 ? a.chosen : null;
+        answers[id] = { chosen, timeout: a.timeout === true, hint: a.hint === true };
+      });
+    }
+    return { qids, answers, lives: clamp(count(r.lives, CFG.livesPerRun), 0, CFG.livesPerRun) };
   }
 
   function save() {
@@ -507,9 +532,9 @@
     renderHome(focus);
   }
 
-  // Leaving a run: station runs and the exam ask first; everything else just goes home.
+  // Leaving a run: only the exam asks first. Station runs are saved after every answer.
   function requestExit() {
-    if (run && !run.ended && (run.mode === 'station' || run.mode === 'exam')) {
+    if (run && !run.ended && run.mode === 'exam') {
       openExitConfirm();
       return;
     }
@@ -693,10 +718,12 @@
     return `<span class="chip chip--level lv-${level}">${LEVELS[level]}</span>`;
   }
 
-  function segments(total, currentIndex, isDone) {
+  // classFor(i): true → 'is-done', or a class name ('is-done' / 'is-wrong'), or nothing.
+  function segments(total, currentIndex, classFor) {
     let html = '';
     for (let i = 0; i < total; i++) {
-      const cls = i === currentIndex ? 'is-current' : isDone(i) ? 'is-done' : '';
+      const done = classFor(i);
+      const cls = i === currentIndex ? 'is-current' : done === true ? 'is-done' : done || '';
       html += `<span class="${cls}"></span>`;
     }
     return `<div class="segments${total > 20 ? ' segments--dense' : ''}" aria-hidden="true" style="grid-template-columns: repeat(${total}, minmax(0, 1fr))">${html}</div>`;
@@ -811,12 +838,12 @@
       </section>`;
   }
 
-  function resultRow(r, i) {
+  function resultRow(r, i, action) {
     const q = r.q;
     const status = r.right
       ? `<span class="rr-icon is-right">${icon('checkCircle', 22, 2.2)}<span class="sr-only">נכון</span></span>`
       : `<span class="rr-icon is-wrong">${icon('xCircle', 22, 2.2)}<span class="sr-only">${r.chosen == null ? 'בלי תשובה' : 'שגוי'}</span></span>`;
-    return `<li><button type="button" class="result-row" data-action="explain" data-index="${i}">
+    return `<li><button type="button" class="result-row" data-action="${action}" data-index="${i}">
         ${status}
         <span class="rr-main">
           ${q.context ? `<span class="rr-context">${fmt(q.context.replace(/[:：]\s*$/, ''))}</span>` : ''}
@@ -827,10 +854,11 @@
       </button></li>`;
   }
 
-  function resultList(results, title) {
+  // action: 'explain' opens a sheet; 'past' opens the question screen of a station run.
+  function resultList(results, title, action) {
     return `<section class="card list-card" aria-labelledby="results-title">
         <h2 class="card-title" id="results-title">${esc(title)}</h2>
-        <ul class="results" role="list">${results.map(resultRow).join('')}</ul>
+        <ul class="results" role="list">${results.map((r, i) => resultRow(r, i, action || 'explain')).join('')}</ul>
       </section>`;
   }
 
@@ -1017,12 +1045,56 @@
    * Station run and review mode
    * ================================================================ */
 
-  function startStation(id) {
+  // Continues the saved run of the station, if there is one. `fresh`: start a new round instead.
+  // A finished run (all answered, or no samples left) opens its summary.
+  function startStation(id, fresh) {
     const st = STATIONS.find((s) => s.id === id);
     const qs = st ? stationQuestions(id) : [];
     if (!qs.length) return;
-    run = { mode: 'station', station: st, questions: qs.slice(), index: 0, lives: CFG.livesPerRun, results: [] };
+    const saved = fresh ? null : state.stationRuns[id];
+    if (!saved && state.stationRuns[id]) {
+      delete state.stationRuns[id];
+      save();
+    }
+    run = saved
+      ? restoreStationRun(st, saved)
+      : { mode: 'station', station: st, questions: qs.slice(), index: 0, lives: CFG.livesPerRun, results: [] };
+    if (isRunOver()) {
+      finishRun(false);
+      return;
+    }
     showQuestion();
+    if (run.index > 0) toast(`ממשיכים מניסוי ${run.index + 1}`);
+  }
+
+  function restoreStationRun(st, saved) {
+    const questions = saved.qids.map((qid) => Q_BY_ID.get(qid));
+    const results = [];
+    for (const q of questions) {
+      const a = saved.answers[q.id];
+      if (!a) break;
+      results.push({ q, chosen: a.chosen, right: a.chosen === q.answer, timeout: a.timeout, hint: a.hint });
+    }
+    const r = { mode: 'station', station: st, questions, index: results.length, lives: saved.lives, results };
+    // Questions added to the station after the run started join at the end (only while the run is going).
+    if (!isRunOver(r)) {
+      stationQuestions(st.id).forEach((q) => { if (!questions.includes(q)) questions.push(q); });
+    }
+    return r;
+  }
+
+  // Saved after every answer, so the station continues from the same place next time.
+  function saveStationRun() {
+    const answers = {};
+    run.results.forEach((r) => { answers[r.q.id] = { chosen: r.chosen, timeout: r.timeout, hint: r.hint }; });
+    state.stationRuns[run.station.id] = { qids: run.questions.map((q) => q.id), answers, lives: run.lives };
+    if (isRunOver() && run.lives > 0) state.stationsCleared[run.station.id] = true;
+    save();
+  }
+
+  // Station run progress bar: answered questions show right (purple) or wrong (red).
+  function stationSegments(current) {
+    return segments(run.questions.length, current, (i) => (run.results[i] ? (run.results[i].right ? 'is-done' : 'is-wrong') : ''));
   }
 
   function startReview() {
@@ -1042,10 +1114,16 @@
 
   function showQuestion() {
     const q = run.questions[run.index];
-    run.selected = null;
-    run.hintUsed = false;
-    run.warned = false;
-    run.timer = null;
+    // Coming back from an earlier question (station runs): keep the choice, the hint and the clock.
+    const returning = run.openIndex === run.index;
+    if (!returning) {
+      run.openIndex = run.index;
+      run.selected = null;
+      run.hintUsed = false;
+      run.warned = false;
+      if (run.timer) run.timer.stop();
+      run.timer = null;
+    }
     const useTimer = run.mode === 'station' && CFG.timerEnabled;
     const chips = levelChip(q.level) + (state.streak >= 2 ? `<span class="chip chip--streak">${BOLT}${state.streak} ברצף</span>` : '');
     const logLabel = run.mode === 'review' ? `ניקוי דגימות · ${pad2(run.index + 1)}` : `יומן מעבדה · ניסוי ${pad2(run.index + 1)}`;
@@ -1053,21 +1131,56 @@
 
     show('question', `<div class="screen screen--question">
         ${runHeader('chevronBack', closeLabel)}
-        ${segments(run.questions.length, run.index, (i) => i < run.index)}
+        ${run.mode === 'station' ? stationSegments(run.index) : segments(run.questions.length, run.index, (i) => i < run.index)}
         ${useTimer ? timerStrip('הניסוי מחכה לתשובה שלכם', 'הדגימה מתקלקלת') : ''}
         ${questionCard(q, logLabel, chips)}
-        ${optionsList(q, null)}
+        ${optionsList(q, run.selected)}
         <div class="actions actions--row">
-          ${q.hint ? `<button type="button" class="btn btn--ghost" data-action="hint">${icon('bulb', 20)}רמז</button>` : ''}
-          <button type="button" class="btn btn--primary btn--grow" data-action="submit" disabled>הריצו את הניסוי</button>
+          ${run.mode === 'station' && run.index > 0 ? `<button type="button" class="btn btn--ghost btn--icon" data-action="past" data-index="${run.index - 1}" aria-label="לניסוי הקודם">${icon('arrowBack', 20, 2.4)}</button>` : ''}
+          ${q.hint ? `<button type="button" class="btn btn--ghost${run.hintUsed ? ' is-used' : ''}" data-action="hint">${icon('bulb', 20)}רמז</button>` : ''}
+          <button type="button" class="btn btn--primary btn--grow" data-action="submit"${run.selected == null ? ' disabled' : ''}>הריצו את הניסוי</button>
         </div>
       </div>`);
 
     if (useTimer) {
-      run.timer = createTimer(secondsFor(q.level), updateStrip, () => submitAnswer(true));
-      if (document.hidden) run.timer.hold('hidden');
-      run.timer.start();
+      if (returning && run.timer) {
+        updateStrip(run.timer.left());
+        run.timer.release('browse');
+      } else {
+        run.timer = createTimer(secondsFor(q.level), updateStrip, () => submitAnswer(true));
+        if (document.hidden) run.timer.hold('hidden');
+        run.timer.start();
+      }
     }
+  }
+
+  // An answered question of the station run, read-only: the code, the options with the given answer,
+  // and the explanation. The clock of the open question waits meanwhile.
+  function showPast(i) {
+    if (!run || run.mode !== 'station' || !run.results[i]) return;
+    if (screen === 'question' && run.timer) run.timer.hold('browse');
+    const r = run.results[i];
+    const q = r.q;
+    const last = run.results.length - 1;
+    const verdict = r.right
+      ? '<span class="chip chip--right">נכון</span>'
+      : `<span class="chip chip--wrong">${r.timeout ? 'הזמן נגמר' : 'טעות'}</span>`;
+    const primary = isRunOver()
+      ? `<button type="button" class="btn btn--primary btn--grow" data-action="station-summary">לסיכום התחנה</button>`
+      : `<button type="button" class="btn btn--primary btn--grow" data-action="resume">חזרה לניסוי ${run.index + 1}${icon('arrowFwd', 20, 2.4)}</button>`;
+    show('past', `<div class="screen screen--past">
+        ${topbar(run.station.name, `ניסוי ${i + 1} מתוך ${run.questions.length}`, 'close', 'חזרה לתחנות', lives(run.lives, CFG.livesPerRun))}
+        ${stationSegments(i)}
+        ${questionCard(q, `יומן מעבדה · ניסוי ${pad2(i + 1)}`, levelChip(q.level) + verdict)}
+        ${staticOptions(q, r.chosen)}
+        ${stepsFull(q)}
+        ${r.right || r.timeout ? '' : whyWrongCard(q, r.chosen)}
+        <div class="actions actions--row">
+          <button type="button" class="btn btn--ghost btn--icon" data-action="past" data-index="${i - 1}" aria-label="לניסוי הקודם"${i === 0 ? ' disabled' : ''}>${icon('arrowBack', 20, 2.4)}</button>
+          <button type="button" class="btn btn--ghost btn--icon" data-action="past" data-index="${i + 1}" aria-label="לניסוי הבא"${i >= last ? ' disabled' : ''}>${icon('arrowFwd', 20, 2.4)}</button>
+          ${primary}
+        </div>
+      </div>`);
   }
 
   function pickOption(index) {
@@ -1093,6 +1206,7 @@
     if (run.mode === 'station' && !right) run.lives--;
     if (run.mode === 'review' && right) removeMistake(q.id);
     run.results.push({ q, chosen, right, timeout: !!timeout, hint: run.hintUsed });
+    if (run.mode === 'station') saveStationRun();
     run.feedback = Object.assign({ q, chosen, right, timeout: !!timeout, hint: run.hintUsed }, rec);
     if (right) {
       renderSuccess();
@@ -1108,8 +1222,9 @@
     }
   }
 
-  function isRunOver() {
-    return run.index + 1 >= run.questions.length || (run.mode === 'station' && run.lives <= 0);
+  function isRunOver(r) {
+    const x = r || run;
+    return x.results.length >= x.questions.length || (x.mode === 'station' && x.lives <= 0);
   }
 
   function nextButton() {
@@ -1209,20 +1324,23 @@
 
   function nextAfterFeedback() {
     if (!run) return goHome();
-    if (isRunOver()) return finishRun();
+    if (isRunOver()) return finishRun(true);
     run.index++;
     showQuestion();
   }
 
-  function finishRun() {
+  // `celebrate`: the run was just finished (not a later visit to a finished station).
+  function finishRun(celebrate) {
     run.ended = true;
     if (run.mode === 'review') return renderReviewSummary();
     if (run.lives > 0) {
       state.stationsCleared[run.station.id] = true;
       save();
       renderStationSummary();
-      play('success');
-      confetti();
+      if (celebrate) {
+        play('success');
+        confetti();
+      }
     } else {
       renderRunFailed();
     }
@@ -1257,10 +1375,10 @@
           </div>
           ${next ? `<p class="hero-caption">${stationStatus(STATIONS.indexOf(next)) === 'cleared' ? 'התחנה הבאה' : 'נפתחה תחנה חדשה'}: <b>${esc(next.name)}</b></p>` : ''}
         </section>
-        ${resultList(run.results, 'הניסויים בתחנה')}
+        ${resultList(run.results, 'מה עשיתם בתחנה', 'past')}
         <div class="actions actions--row">
-          <button type="button" class="btn btn--ghost${primary ? '' : ' btn--grow'}" data-action="home">לתחנות</button>
-          ${primary}
+          <button type="button" class="btn btn--ghost" data-action="station-new" data-id="${esc(run.station.id)}">${icon('loop', 20, 2.4)}סבב חדש</button>
+          ${primary || '<button type="button" class="btn btn--primary btn--grow" data-action="home">לתחנות</button>'}
         </div>
       </div>`);
     announce(`התחנה הושלמה! ${right} מתוך ${run.results.length} נכונות`);
@@ -1286,10 +1404,10 @@
             <div><span class="hs-num hs-num--red" dir="ltr">${wrong}</span><span class="hs-label">טעויות</span></div>
           </div>
         </section>
-        ${resultList(run.results, 'מה עניתם')}
+        ${resultList(run.results, 'מה עשיתם בתחנה', 'past')}
         <div class="actions actions--row">
           <button type="button" class="btn btn--ghost" data-action="home">לתחנות</button>
-          <button type="button" class="btn btn--primary btn--grow" data-action="station" data-id="${esc(run.station.id)}">${icon('loop', 20, 2.4)}נסו שוב את התחנה</button>
+          <button type="button" class="btn btn--primary btn--grow" data-action="station-new" data-id="${esc(run.station.id)}">${icon('loop', 20, 2.4)}נסו שוב את התחנה</button>
         </div>
       </div>`);
     announce('כל הדגימות התקלקלו. נסו שוב את התחנה.');
@@ -1527,19 +1645,15 @@
     });
   }
 
+  // Only the mock exam asks before leaving (its clock keeps running meanwhile).
   function openExitConfirm() {
-    const exam = run.mode === 'exam';
-    const current = run;
-    // The station clock pauses while deciding; the exam clock keeps running.
-    if (!exam && current.timer) current.timer.hold('confirm');
     openSheet({
-      title: exam ? 'לצאת מהמבחן?' : 'לצאת מהניסוי?',
-      body: `<p class="sheet-text">${exam ? 'התשובות שסימנתם לא יישמרו.' : 'ההתקדמות בתחנה תאבד.'}</p>
+      title: 'לצאת מהמבחן?',
+      body: `<p class="sheet-text">התשובות שסימנתם לא יישמרו.</p>
         <div class="sheet-actions">
-          <button type="button" class="btn btn--danger btn--grow" data-action="confirm-exit">${exam ? 'יציאה מהמבחן' : 'יציאה מהתחנה'}</button>
-          <button type="button" class="btn btn--primary btn--grow" data-action="sheet-close">${exam ? 'חזרה למבחן' : 'ממשיכים בניסוי'}</button>
-        </div>`,
-      onClose: () => { if (!exam && current.timer) current.timer.release('confirm'); }
+          <button type="button" class="btn btn--danger btn--grow" data-action="confirm-exit">יציאה מהמבחן</button>
+          <button type="button" class="btn btn--primary btn--grow" data-action="sheet-close">חזרה למבחן</button>
+        </div>`
     });
   }
 
@@ -1588,6 +1702,7 @@
           <li>כל ניסוי במעבדה הוא שאלה מהמבחן: קוד R קצר, ואתם בוחרים מה יהיה הפלט.</li>
           <li>תשובה נכונה מקדמת את התרופה ומאטה את ההתפשטות. טעות עולה בדגימה, ובכל תחנה יש ${CFG.livesPerRun} דגימות.</li>
           <li>אחרי כל תשובה יש הסבר צעד אחר צעד, ואפשר לנסות את הקוד ב-R.</li>
+          <li>ההתקדמות בכל תחנה נשמרת: אפשר לצאת ולהמשיך מאותו ניסוי, ולחזור אחורה לניסויים שכבר עניתם עליהם.</li>
           <li>השאלות שטעיתם בהן מחכות ב"ניקוי דגימות". בסוף מחכה מבחן דמה על זמן, כמו במבחן האמיתי.</li>
         </ul>
         <div class="setting">
@@ -1791,6 +1906,10 @@
 
   const ACTIONS = {
     station: (el) => startStation(el.dataset.id),
+    'station-new': (el) => startStation(el.dataset.id, true),
+    'station-summary': () => { if (run && run.mode === 'station' && isRunOver()) finishRun(false); },
+    past: (el) => showPast(Number(el.dataset.index)),
+    resume: () => { if (run && run.mode === 'station' && !isRunOver()) showQuestion(); },
     locked: (el) => toast(el.dataset.message),
     review: () => startReview(),
     exam: () => startExam(),

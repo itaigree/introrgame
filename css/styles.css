@@ -167,6 +167,7 @@ pre { margin: 0; }
 .btn--grow { flex: 1 1 0; min-width: 0; }
 .btn--big { min-height: 54px; width: 100%; font-size: 17px; }
 .btn--wide { width: 100%; }
+.btn--icon { width: 52px; padding: 0; flex: none; }
 .btn--primary {
   background: var(--primary);
   color: #FFFFFF;
@@ -446,6 +447,7 @@ b { font-weight: 700; }
 .segments > span { height: 6px; border-radius: 3px; background: var(--border); }
 .segments > span.is-done { background: var(--primary); }
 .segments > span.is-current { background: var(--ink); }
+.segments > span.is-wrong { background: var(--danger); }
 
 /* ---------- Timer strip ---------- */
 
@@ -513,6 +515,8 @@ b { font-weight: 700; }
 .chip--level.lv-2 { background: var(--tint); color: var(--primary-dark); }
 .chip--level.lv-3 { background: var(--danger-soft); color: var(--danger); }
 .chip--streak { background: var(--streak-bg); color: var(--streak-ink); }
+.chip--right { background: var(--green-soft); color: var(--green-ink); }
+.chip--wrong { background: var(--danger-soft); color: var(--danger); }
 .bolt { fill: #C25A00; }
 
 .qtitle { font-weight: 800; font-size: 27px; line-height: 1.05; }
