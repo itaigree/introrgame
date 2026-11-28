@@ -14,7 +14,36 @@ hard. Replace them with the real questions.
   *Deploy from a branch*, pick the branch and the `/ (root)` folder, and save. The game will be at
   `https://<user>.github.io/<repo>/`. Send that link to the students.
 
-Progress is saved in each student's own browser (nothing is sent anywhere).
+Progress is saved in each student's own browser. Answers and progress are never sent anywhere. The only thing the
+published game sends is an anonymous visit count (next section).
+
+## Visit count
+
+GitHub Pages keeps no visitor numbers, so the published game counts visits with
+[Cloudflare Web Analytics](https://www.cloudflare.com/web-analytics/): free, no cookies, nothing stored on the device.
+It uses the Cloudflare site registered for `itaigree.github.io`, which also counts the other games on that address.
+Cloudflare tells them apart by path (`/introrgame/`).
+
+Each visit sends Cloudflare the page address, the referrer (the site the student came from), the browser and device,
+and the load timings. Cloudflare infers the country from the connection. Nothing about answers or progress is sent.
+The game keeps nothing in its address (no query string), so the address carries no student data.
+
+**How it's set up:** the site has no build step, so the token sits at the bottom of `index.html`
+(`var token = '...'`). It isn't a secret: it ends up in the page of every site that uses it. The script loads only on
+`https://itaigree.github.io`, so opening `index.html` on your computer, local servers, tests and copies of the game on
+other sites aren't counted. "spa" is `false`: one page view per page load.
+
+- **New token:** in [Cloudflare](https://dash.cloudflare.com) go to *Web Analytics*, open the site for
+  `itaigree.github.io` (or *Add a site* with that hostname, no `https://` and no path), copy only the value of `token`
+  from the snippet, and paste it into `var token = '...'` in `index.html`.
+- **Turn it off:** `var token = '';`
+- **Custom domain:** if the game ever moves to its own domain, add a Cloudflare site for that hostname, then change
+  both `var token` and `var host` in `index.html`.
+
+**Check that it works:** open the live game, then in the browser's developer tools (Network tab) you should see
+`beacon.min.js` load from `static.cloudflareinsights.com` and a request to `cloudflareinsights.com/cdn-cgi/rum`.
+The visit shows up in Cloudflare's Web Analytics within a few minutes (filter by path `/introrgame/`). Ad blockers
+block the counter too, so the real number of visits is a bit higher.
 
 ## How the game works
 
