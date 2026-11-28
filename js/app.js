@@ -21,11 +21,14 @@
   }
 
   // Question text formatting: `code` → LTR <code>, **bold** → <b>. Everything is escaped first.
+  // A short code chip (`4 < 5`, `x[2]`) never breaks across lines: half of an expression at the end
+  // of one RTL line and the rest at the start of the next is hard to read. Longer ones may wrap.
+  const CHIP_KEEP = 20;
   function fmt(text) {
     return String(text == null ? '' : text)
       .split('`')
       .map((part, i) => (i % 2
-        ? `<code dir="ltr">${esc(part)}</code>`
+        ? `<code dir="ltr"${part.length <= CHIP_KEEP ? ' class="keep"' : ''}>${esc(part)}</code>`
         : esc(part).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>')))
       .join('');
   }
@@ -63,8 +66,10 @@
    * ================================================================ */
 
   const ICONS = {
+    clipboard: '<path d="M9 4H7a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2h-2"/><rect x="9" y="2.5" width="6" height="3.5" rx="1"/><path d="M9 11.5h6M9 15.5h4"/>',
     tube: '<path d="M8 3h8"/><path d="M9.5 3v14.5a2.5 2.5 0 0 0 5 0V3"/><path d="M9.5 12h5"/>',
     microscope: '<path d="M5 21h14"/><path d="M7 18h7"/><path d="M15 18a5 5 0 0 0 1-9"/><path d="m9 3 3-1.5 4 7.5-3 1.5z"/><path d="M11.5 11.5 10 14h4"/>',
+    robot: '<rect x="4.5" y="8" width="15" height="12" rx="3"/><path d="M12 8V5"/><circle cx="12" cy="3.6" r="1.2"/><path d="M9.5 12.5v1.5M14.5 12.5v1.5M10 17h4M2.5 12.5v3M21.5 12.5v3"/>',
     machine: '<rect x="3" y="9" width="18" height="11" rx="2"/><path d="M6 9V6a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v3"/><path d="M7 14.5h4M15 14.5h2"/>',
     table: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M3 15h18M9 4v16"/>',
     loop: '<path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 4v5h-5"/>',
@@ -88,8 +93,7 @@
     copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/>',
     play: '<path d="M7 5v14l11-7z"/>',
     trophy: '<path d="M8 21h8M12 17v4"/><path d="M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M17 5h3v2a3 3 0 0 1-3 3M7 5H4v2a3 3 0 0 0 3 3"/>',
-    send: '<path d="M12 19V5M6 11l6-6 6 6"/>',
-    eye: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/>'
+    send: '<path d="M12 19V5M6 11l6-6 6 6"/>'
   };
 
   function icon(name, size, strokeWidth) {
@@ -113,13 +117,14 @@
   function lives(left, total, dark) {
     let html = '';
     for (let i = 0; i < total; i++) html += tube(i < left, dark);
-    return `<div class="lives" role="img" aria-label="נשארו ${left} מתוך ${total} דגימות">${html}</div>`;
+    return `<div class="lives" role="img" aria-label="${left === 1 ? 'נשארה' : 'נשארו'} ${left} מתוך ${total} דגימות">${html}</div>`;
   }
 
   /* ================================================================
    * Config and question bank (validated, never trusted blindly)
    * ================================================================ */
 
+  const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
   const RAW = window.GAME_CONFIG || {};
   const rawTimer = RAW.timer || {};
   const rawExam = RAW.exam || {};
@@ -137,11 +142,29 @@
     return [Math.round(Math.min(a, b)), Math.round(Math.max(a, b))];
   }
 
+  // How many questions of each level a station run draws: { 1: easy, 2: medium, 3: hard } or [easy, medium, hard].
+  // 0 = none of that level; a missing or invalid value = 3. A setting that draws nothing at all falls back to 3 each.
+  function perLevel(v) {
+    const raw = Array.isArray(v) ? { 1: v[0], 2: v[1], 3: v[2] } : isObj(v) ? v : {};
+    const one = (x) => {
+      const n = Number(x);
+      return x != null && x !== '' && typeof x !== 'boolean' && Number.isFinite(n) && n >= 0 ? Math.round(n) : 3;
+    };
+    const out = { 1: one(raw[1]), 2: one(raw[2]), 3: one(raw[3]) };
+    if (!out[1] && !out[2] && !out[3]) {
+      console.warn('[outbreak] questionsPerRun draws no questions; using 3 of each level');
+      return { 1: 3, 2: 3, 3: 3 };
+    }
+    return out;
+  }
+
   const CFG = {
     lockStations: RAW.lockStations !== false,
     livesPerRun: posInt(RAW.livesPerRun, 3),
-    timerEnabled: rawTimer.enabled !== false,
+    timeModeDefault: rawTimer.defaultOn === true,
+    examTimedDefault: rawExam.timedByDefault !== false,
     secondsByLevel: rawTimer.secondsByLevel || {},
+    perRun: perLevel(RAW.questionsPerRun),
     examMax: posInt(rawExam.maxQuestions, 20),
     examSecondsPerQuestion: posInt(rawExam.secondsPerQuestion, 90),
     startCases: Number(rawOutbreak.startCases) >= 0 ? Math.round(Number(rawOutbreak.startCases)) : 1200,
@@ -161,7 +184,9 @@
       name: String(s.name || s.id),
       topic: String(s.topic || ''),
       topicCode: String(s.topicCode || ''),
-      icon: ICONS[s.icon] ? s.icon : 'tube'
+      icon: ICONS[s.icon] ? s.icon : 'flask', // unknown icon names get the lab flask
+      intro: isObj(s.story) && typeof s.story.intro === 'string' ? s.story.intro : '',
+      done: isObj(s.story) && typeof s.story.done === 'string' ? s.story.done : ''
     });
   });
 
@@ -177,6 +202,7 @@
     return '';
   }
 
+  const DEFAULT_PROMPT = 'מה יהיה הפלט?';
   const QUESTIONS = [];
   const Q_BY_ID = new Map();
   (Array.isArray(window.GAME_QUESTIONS) ? window.GAME_QUESTIONS : []).forEach((q, i) => {
@@ -189,6 +215,7 @@
       id: q.id,
       station: q.station,
       level: q.level,
+      prompt: typeof q.prompt === 'string' && q.prompt.trim() ? q.prompt.trim() : DEFAULT_PROMPT,
       context: typeof q.context === 'string' ? q.context : '',
       code: q.code.replace(/\s+$/, ''),
       options: q.options.map((o) => String(o)),
@@ -212,7 +239,6 @@
    * ================================================================ */
 
   const STORAGE_KEY = 'outbreak-r-v1';
-  const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
   const count = (v, fallback) => (Number.isFinite(v) && v >= 0 ? Math.floor(v) : fallback);
 
   function defaultState() {
@@ -222,7 +248,10 @@
       mistakes: [],
       attempts: {},
       stationsCleared: {},
-      stationRuns: {},
+      // A round = one pass through all the stations. "מתחילים מחדש עם שאלות חדשות" starts the next one.
+      round: 1,
+      roundRight: {}, // ids answered right in this round (the cure % counts them)
+      briefed: {}, // stations whose story opening was shown in this round
       cases: CFG.startCases,
       casesToday: { date: todayKey(), delta: 0 },
       daysPlayed: [],
@@ -230,19 +259,32 @@
       bestStreak: 0,
       examBest: null,
       victoryShown: false,
-      sound: true
+      sound: true,
+      timeMode: CFG.timeModeDefault, // "מצב זמן": a countdown on every station question
+      examTimed: CFG.examTimedDefault, // "מבחן הדמה על זמן": one clock for the mock exam
+      epoch: 0 // when the progress was last reset (0 = never): a reset in another tab wins over older progress
     };
   }
 
-  function loadState() {
+  // The raw saved text, or null (nothing saved, or storage blocked).
+  function readRaw() {
+    try {
+      return localStorage.getItem(STORAGE_KEY);
+    } catch (e) {
+      return null;
+    }
+  }
+
+  // Saved text → a clean state, or null when there is nothing usable.
+  function parseState(raw) {
     const s = defaultState();
     let saved = null;
     try {
-      saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
+      saved = JSON.parse(raw || 'null');
     } catch (e) {
       saved = null;
     }
-    if (!isObj(saved) || saved.version !== 1) return s;
+    if (!isObj(saved) || saved.version !== 1) return null;
 
     // Copy field by field with type checks; unknown question ids are ignored.
     if (isObj(saved.mastered)) {
@@ -260,11 +302,14 @@
     if (isObj(saved.stationsCleared)) {
       Object.keys(saved.stationsCleared).forEach((id) => { if (saved.stationsCleared[id] === true) s.stationsCleared[id] = true; });
     }
-    if (isObj(saved.stationRuns)) {
-      Object.keys(saved.stationRuns).forEach((sid) => {
-        const clean = cleanStationRun(sid, saved.stationRuns[sid]);
-        if (clean) s.stationRuns[sid] = clean;
-      });
+    s.round = Math.max(1, count(saved.round, 1));
+    if (isObj(saved.roundRight)) {
+      Object.keys(saved.roundRight).forEach((id) => { if (saved.roundRight[id] === true) s.roundRight[id] = true; });
+    } else if (s.round === 1) {
+      s.roundRight = Object.assign({}, s.mastered); // saved before rounds existed: this is still round 1
+    }
+    if (isObj(saved.briefed)) {
+      Object.keys(saved.briefed).forEach((id) => { if (saved.briefed[id] === true) s.briefed[id] = true; });
     }
     s.cases = count(saved.cases, s.cases);
     if (isObj(saved.casesToday) && typeof saved.casesToday.date === 'string' && Number.isFinite(saved.casesToday.delta)) {
@@ -278,33 +323,105 @@
     s.examBest = Number.isFinite(saved.examBest) ? clamp(Math.round(saved.examBest), 0, 100) : null;
     s.victoryShown = saved.victoryShown === true;
     s.sound = saved.sound !== false;
+    if (typeof saved.timeMode === 'boolean') s.timeMode = saved.timeMode;
+    if (typeof saved.examTimed === 'boolean') s.examTimed = saved.examTimed;
+    s.epoch = Number.isFinite(saved.epoch) && saved.epoch > 0 ? saved.epoch : 0;
     return s;
   }
 
-  // A saved station run, checked against the current question bank: questions that are gone are dropped.
-  // Shape: { qids: [question ids in play order], answers: { id: { chosen, timeout, hint } }, lives }
-  function cleanStationRun(sid, r) {
-    if (!STATIONS.some((st) => st.id === sid) || !isObj(r) || !Array.isArray(r.qids)) return null;
-    const qids = r.qids.filter((id, i, all) => Q_BY_ID.has(id) && Q_BY_ID.get(id).station === sid && all.indexOf(id) === i);
-    if (!qids.length) return null;
-    const answers = {};
-    if (isObj(r.answers)) {
-      qids.forEach((id) => {
-        const a = r.answers[id];
-        if (!isObj(a)) return;
-        const chosen = Number.isInteger(a.chosen) && a.chosen >= 0 && a.chosen <= 3 ? a.chosen : null;
-        answers[id] = { chosen, timeout: a.timeout === true, hint: a.hint === true };
-      });
+  /*
+   * Two tabs (or windows) of the game share one save. Each tab remembers the save as it last read or
+   * wrote it (`synced`), so when the other tab saved in between, the two can be merged without losing
+   * progress from either: a three-way merge of "what I changed since then" onto "what is saved now".
+   */
+  let synced = null; // { raw, state }: the save as this tab last read or wrote it
+
+  const sameRoundAs = (a, round) => (a && a.round === round ? a : null);
+
+  function mergeStates(base, mine, theirs) {
+    // A reset (or a save from before resets were stamped) starts a new epoch: the newer epoch wins whole.
+    if (mine.epoch !== theirs.epoch) return mine.epoch > theirs.epoch ? mine : theirs;
+    const m = defaultState();
+    const keys = (...objs) => [...new Set(objs.flatMap((o) => Object.keys(o || {})))];
+    const union = (a, b) => { const out = {}; keys(a, b).forEach((id) => { if (a[id] || b[id]) out[id] = true; }); return out; };
+    // A setting: mine if I changed it since the last sync, else theirs.
+    const pick = (field) => (base && mine[field] !== base[field] ? mine[field] : theirs[field]);
+
+    m.epoch = mine.epoch;
+    m.mastered = union(mine.mastered, theirs.mastered);
+    // Answer counts: theirs plus what I added since the last sync.
+    keys(mine.attempts, theirs.attempts).forEach((id) => {
+      const a = mine.attempts[id] || { right: 0, wrong: 0 };
+      const t = theirs.attempts[id] || { right: 0, wrong: 0 };
+      const b = (base && base.attempts[id]) || { right: 0, wrong: 0 };
+      m.attempts[id] = { right: t.right + Math.max(0, a.right - b.right), wrong: t.wrong + Math.max(0, a.wrong - b.wrong) };
+    });
+    // Mistakes: their list, minus the ones I fixed, plus the ones I added (since the last sync). A mistake
+    // fixed in the other tab stays fixed: I only add back an id that was not in my last sync.
+    const baseMistakes = base ? base.mistakes : [];
+    const fixedByMe = baseMistakes.filter((id) => !mine.mistakes.includes(id));
+    const addedByMe = mine.mistakes.filter((id) => !baseMistakes.includes(id));
+    m.mistakes = theirs.mistakes.filter((id) => !fixedByMe.includes(id));
+    addedByMe.forEach((id) => { if (!m.mistakes.includes(id)) m.mistakes.push(id); });
+
+    // The round: the newer one wins, and the older round's progress (stations, cure, story, cases) is dropped.
+    m.round = Math.max(mine.round, theirs.round);
+    const mineR = sameRoundAs(mine, m.round);
+    const theirsR = sameRoundAs(theirs, m.round);
+    const baseR = sameRoundAs(base, m.round);
+    const one = mineR && theirsR ? null : mineR || theirsR;
+    if (one) {
+      ['stationsCleared', 'roundRight', 'briefed', 'victoryShown', 'cases', 'casesToday'].forEach((f) => { m[f] = one[f]; });
+    } else {
+      m.stationsCleared = union(mine.stationsCleared, theirs.stationsCleared);
+      m.roundRight = union(mine.roundRight, theirs.roundRight);
+      m.briefed = union(mine.briefed, theirs.briefed);
+      m.victoryShown = mine.victoryShown || theirs.victoryShown;
+      // Cases go up and down: theirs plus my change since the last sync (or since this round started).
+      m.cases = Math.max(0, theirs.cases + mine.cases - (baseR ? baseR.cases : CFG.startCases));
+      if (mine.casesToday.date === theirs.casesToday.date) {
+        const b = baseR && baseR.casesToday.date === mine.casesToday.date ? baseR.casesToday.delta : 0;
+        m.casesToday = { date: theirs.casesToday.date, delta: theirs.casesToday.delta + mine.casesToday.delta - b };
+      } else {
+        m.casesToday = mine.casesToday.date > theirs.casesToday.date ? mine.casesToday : theirs.casesToday;
+      }
     }
-    return { qids, answers, lives: clamp(count(r.lives, CFG.livesPerRun), 0, CFG.livesPerRun) };
+    m.daysPlayed = [...new Set(theirs.daysPlayed.concat(mine.daysPlayed))].sort();
+    m.streak = pick('streak');
+    m.bestStreak = Math.max(mine.bestStreak, theirs.bestStreak, m.streak);
+    m.examBest = mine.examBest == null ? theirs.examBest : theirs.examBest == null ? mine.examBest : Math.max(mine.examBest, theirs.examBest);
+    m.sound = pick('sound');
+    m.timeMode = pick('timeMode');
+    m.examTimed = pick('examTimed');
+    return m;
+  }
+
+  const copyState = (s) => JSON.parse(JSON.stringify(s));
+
+  // Brings in what another tab saved since this tab's last sync. Returns true when the state changed.
+  function pullSaved() {
+    const raw = readRaw();
+    if (raw == null || (synced && raw === synced.raw)) return false;
+    const theirs = parseState(raw);
+    if (!theirs) return false;
+    const before = JSON.stringify(state);
+    // Copies all round: the merge may hand back (parts of) `theirs`, and the base must never share
+    // objects with the live state, or this tab's later changes would vanish from the next merge.
+    state = copyState(mergeStates(synced && synced.state, state, theirs));
+    synced = { raw, state: copyState(theirs) };
+    return JSON.stringify(state) !== before;
   }
 
   function save() {
+    pullSaved();
+    const raw = JSON.stringify(state);
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      localStorage.setItem(STORAGE_KEY, raw);
     } catch (e) {
       // Storage unavailable (private mode, blocked): keep playing without saving.
+      return;
     }
+    synced = { raw, state: copyState(state) };
   }
 
   // Count today as a played day and start a new "today" counter for the cases.
@@ -314,9 +431,23 @@
     if (state.casesToday.date !== today) state.casesToday = { date: today, delta: 0 };
   }
 
-  let state = loadState();
+  const startRaw = readRaw();
+  let state = parseState(startRaw) || defaultState();
+  if (startRaw != null) synced = { raw: startRaw, state: copyState(state) };
   touchToday();
   save();
+
+  // Another tab saved: merge it in, and refresh the home screen (other screens read the state when they render).
+  window.addEventListener('storage', (e) => {
+    if (e.key !== STORAGE_KEY || e.newValue == null) return; // a removal is followed by the new save
+    if (!pullSaved()) return;
+    touchToday();
+    if (screen === 'home' && !sheet) {
+      const y = window.scrollY;
+      renderHome(false);
+      window.scrollTo(0, y);
+    }
+  });
 
   /* ================================================================
    * Derived progress
@@ -324,8 +455,33 @@
 
   const stationQuestions = (sid) => STATION_QS[sid] || [];
   const masteredIn = (list) => list.filter((q) => state.mastered[q.id]).length;
-  const curePct = () => (QUESTIONS.length ? Math.round((100 * masteredIn(QUESTIONS)) / QUESTIONS.length) : 0);
   const playableStations = () => STATIONS.filter((s) => stationQuestions(s.id).length > 0);
+  const allCleared = () => {
+    const playable = playableStations();
+    return playable.length > 0 && playable.every((s) => state.stationsCleared[s.id]);
+  };
+  const unseenCount = () => QUESTIONS.filter((q) => !state.attempts[q.id]).length;
+
+  // How many questions one run of this station draws.
+  const runSize = (qs) => [1, 2, 3].reduce((n, level) => n + Math.min(CFG.perRun[level], qs.filter((q) => q.level === level).length), 0);
+
+  // The cure: every station is an equal share, full once the station is cleared in this round. Before that,
+  // each right answer in this round adds a little, but never the whole share: clearing the station does.
+  function stationShare(st) {
+    if (state.stationsCleared[st.id]) return 1;
+    const qs = stationQuestions(st.id);
+    const size = runSize(qs);
+    if (!size) return 0;
+    const right = qs.filter((q) => state.roundRight[q.id]).length;
+    return Math.min(right, size - 1) / size;
+  }
+  // Rounded for display, but 100% only once every station is cleared.
+  function curePct() {
+    const playable = playableStations();
+    if (!playable.length) return 0;
+    const pct = Math.round((100 * playable.reduce((sum, st) => sum + stationShare(st), 0)) / playable.length);
+    return pct === 100 && !allCleared() ? 99 : pct;
+  }
 
   // 'empty' | 'cleared' | 'locked' | 'open'
   function stationStatus(index) {
@@ -352,7 +508,7 @@
 
   function examUnlocked() {
     if (!QUESTIONS.length) return false;
-    return !CFG.lockStations || playableStations().every((s) => state.stationsCleared[s.id]);
+    return !CFG.lockStations || state.round > 1 || allCleared();
   }
 
   const examSize = () => Math.min(CFG.examMax, QUESTIONS.length);
@@ -385,6 +541,7 @@
     if (right) {
       a.right++;
       state.mastered[q.id] = true;
+      state.roundRight[q.id] = true;
       if (countStreak) {
         state.streak++;
         state.bestStreak = Math.max(state.bestStreak, state.streak);
@@ -463,15 +620,23 @@
   let screen = '';
   let run = null; // the active station run / review / exam
 
+  // Double-tap guard: a new screen (or sheet) often puts its main button exactly where the finger
+  // just was (the sticky bottom bar), so clicks right after a render are ignored. See the click handlers.
+  const TAP_GUARD_MS = 400;
+  let screenShownAt = -Infinity; // #app re-rendered, or a sheet over it closed
+  let sheetShownAt = -Infinity; // a sheet opened, or its content changed in place
+
   function show(name, html, focus) {
-    if (sheet) closeSheet();
+    if (sheet) closeSheet(true); // the new screen takes focus
     toastEl.classList.remove('is-on');
     document.querySelectorAll('.confetti').forEach((c) => c.remove());
     screen = name;
     app.dataset.screen = name;
     app.innerHTML = html;
+    screenShownAt = performance.now();
     window.scrollTo(0, 0);
     if (name !== 'home') guardHistory();
+    else releaseHistory();
     if (focus !== false) {
       const h = app.querySelector('h1');
       if (h) {
@@ -497,8 +662,14 @@
   // Back button: we keep one extra history entry while away from home (or while a sheet is open),
   // so Android's back gesture lands back here instead of leaving the game.
   let guarded = false;
+  let skipPop = false; // our own history.back() from releaseHistory() has not landed yet
+  let guardAfterPop = false; // a guard was asked for meanwhile: push it once that step back has landed
   function guardHistory() {
     if (guarded) return;
+    if (skipPop) {
+      guardAfterPop = true; // pushing now would be undone by the pending step back
+      return;
+    }
     try {
       history.pushState({ outbreak: true }, '');
       guarded = true;
@@ -507,7 +678,29 @@
     }
   }
 
+  // Back on home with no sheet open, the extra entry is no longer needed: step back over it ourselves,
+  // so the next Android back leaves the game at once instead of doing nothing.
+  function releaseHistory() {
+    guardAfterPop = false;
+    if (!guarded || sheet || screen !== 'home') return;
+    guarded = false;
+    skipPop = true;
+    try {
+      history.back();
+    } catch (e) {
+      skipPop = false;
+    }
+  }
+
   window.addEventListener('popstate', () => {
+    if (skipPop) {
+      skipPop = false; // our own step back from releaseHistory()
+      if (guardAfterPop) {
+        guardAfterPop = false;
+        guardHistory();
+      }
+      return;
+    }
     guarded = false;
     if (sheet) {
       closeSheet();
@@ -523,7 +716,7 @@
   function goHome(focus) {
     if (run && run.timer) run.timer.stop();
     run = null;
-    if (QUESTIONS.length && curePct() === 100 && !state.victoryShown) {
+    if (allCleared() && !state.victoryShown) {
       state.victoryShown = true;
       save();
       renderVictory(focus);
@@ -532,9 +725,9 @@
     renderHome(focus);
   }
 
-  // Leaving a run: only the exam asks first. Station runs are saved after every answer.
+  // Leaving a run: station runs and the exam ask first; everything else just goes home.
   function requestExit() {
-    if (run && !run.ended && run.mode === 'exam') {
+    if (run && !run.ended && (run.mode === 'station' || run.mode === 'exam')) {
       openExitConfirm();
       return;
     }
@@ -625,32 +818,110 @@
     return html + esc(code.slice(last));
   }
 
+  // Code as text: one block per line. A line too wide for a phone wraps inside its box with a hanging
+  // indent (the rest of it starts further in than the line itself, like R's own continuation lines), so
+  // students see all of the code without having to find a sideways swipe, and the real line breaks stay
+  // clear. The text (and a copy of it) is still exactly the code: each block ends with its own "\n".
+  // rows: [{ text, html, lead }] (lead: characters in front of the line, such as a console prompt).
+  function lineBlocks(rows) {
+    return rows.map((r, i) => {
+      const hang = (r.lead || 0) + r.text.length - r.text.trimStart().length + 4;
+      return `<span class="ln" style="--hang:${hang}ch">${r.html}${i < rows.length - 1 ? '\n' : ''}</span>`;
+    }).join('');
+  }
+  const codeRows = (code) => code.split('\n').map((line) => ({ text: line, html: highlight(line) }));
+
   function codeBlock(code) {
-    return `<pre class="code" dir="ltr" tabindex="0" aria-label="קוד R"><code>${highlight(code)}</code></pre>`;
+    return `<pre class="code" dir="ltr" tabindex="0" aria-label="קוד R"><code>${lineBlocks(codeRows(code))}</code></pre>`;
   }
 
+  // The start of the code's last top-level statement (a block like `if (...) {` gets " …").
   function lastCodeLine(q) {
-    const lines = q.code.split('\n').map((l) => l.trim()).filter(Boolean);
-    return lines[lines.length - 1] || '';
+    const lines = q.code.split('\n').map((l) => l.trim());
+    const prompts = consolePrompts(q.code);
+    let tail = false;
+    for (let i = lines.length - 1; i >= 0; i--) {
+      if (!lines[i] || lines[i].startsWith('#')) continue;
+      if (prompts[i] === '>') return lines[i] + (tail ? ' …' : '');
+      tail = true;
+    }
+    return lines.filter(Boolean).pop() || '';
   }
 
-  // What R prints: the last output step of the explanation, else the right option.
+  // Options with Hebrew letters ("שגיאה (Error), כי ...") are sentences: shown right to left as
+  // formatted text (`code` stays LTR). All other options are R values: LTR monospace.
+  const isTextOption = (opt) => /[\u0590-\u05FF]/.test(opt);
+  const optionDir = (opt) => (isTextOption(opt) ? 'rtl' : 'ltr');
+  const optionMarkup = (opt) => (isTextOption(opt) ? fmt(opt) : esc(opt));
+
+  // What R prints: the last output step of the explanation, else the right option
+  // ('' when that option is a Hebrew sentence, which R never prints).
   function printedOutput(q) {
     const outputs = q.explanation.filter((s) => typeof s.output === 'string');
-    return outputs.length ? outputs[outputs.length - 1].output : `[1] ${q.options[q.answer]}`;
+    if (outputs.length) return outputs[outputs.length - 1].output;
+    const right = q.options[q.answer];
+    return isTextOption(right) ? '' : `[1] ${right}`;
+  }
+
+  const isErrorOutput = (output) => /^\s*Error\b/.test(output);
+
+  // The prompt R shows before each code line: '+' only while the expression above is still open
+  // (an unclosed bracket or string, or a line that ends with an operator or comma), else '>'.
+  function consolePrompts(code) {
+    let depth = 0;
+    let str = null;
+    let cont = false;
+    return code.split('\n').map((line) => {
+      const prompt = depth > 0 || str || cont ? '+' : '>';
+      let bare = '';
+      for (let i = 0; i < line.length; i++) {
+        const ch = line[i];
+        if (str) {
+          if (ch === '\\') i++;
+          else if (ch === str) str = null;
+          continue;
+        }
+        if (ch === '#') break;
+        if (ch === '"' || ch === "'" || ch === '`') str = ch;
+        else if ('([{'.includes(ch)) depth++;
+        else if (')]}'.includes(ch)) depth = Math.max(0, depth - 1);
+        bare += ch;
+      }
+      // Still open: a trailing operator or comma, `else`, or an `if (...)`/`for (...)`/`while (...)` header with no body yet.
+      cont = /([-+*/^=&|~,<>!]|%[^%\s]*%|\belse)\s*$/.test(bare) || (depth === 0 && bareHeader(bare));
+      return prompt;
+    });
+  }
+
+  // `if (...)`, `for (...)` or `while (...)` with nothing after the closing bracket.
+  function bareHeader(line) {
+    const m = /^\s*(?:\}\s*)?(?:else\s+)?(?:if|for|while)\s*\(/.exec(line);
+    if (!m) return false;
+    let depth = 1;
+    let i = m[0].length;
+    for (; i < line.length && depth > 0; i++) {
+      if (line[i] === '(') depth++;
+      else if (line[i] === ')') depth--;
+    }
+    return depth === 0 && !line.slice(i).trim();
   }
 
   const hasVector = (s) => !!(s.vector && Array.isArray(s.vector.values));
   const hasTable = (s) => !!(s.table && Array.isArray(s.table.columns) && Array.isArray(s.table.rows));
 
   const MARK_WORDS = { on: 'מסומן', off: 'לא נבחר', drop: 'נמחק' };
+  // Vector marks come from the data, so only these known values may become a class name.
+  const markOf = (m) => (m === 'on' || m === 'off' || m === 'drop' ? m : 'plain');
 
   function vectorViz(v, dark) {
     const marks = Array.isArray(v.marks) ? v.marks : [];
     const labels = Array.isArray(v.labels) ? v.labels : [];
-    const described = v.values.map((val, i) => `${val}${MARK_WORDS[marks[i]] ? ` (${MARK_WORDS[marks[i]]})` : ''}${labels[i] ? `: ${labels[i]}` : ''}`);
+    const described = v.values.map((val, i) => {
+      const mark = markOf(marks[i]);
+      return `${val}${mark !== 'plain' ? ` (${MARK_WORDS[mark]})` : ''}${labels[i] ? `: ${labels[i]}` : ''}`;
+    });
     const cols = v.values.map((val, i) => {
-      const mark = ['on', 'off', 'drop'].includes(marks[i]) ? marks[i] : 'plain';
+      const mark = markOf(marks[i]);
       return '<span class="vcol">' +
         (v.showIndex ? `<span class="vidx">${i + 1}</span>` : '') +
         `<span class="vcell m-${mark}">${esc(val)}</span>` +
@@ -672,8 +943,12 @@
     return `<div class="tbl-wrap${dark ? ' tbl-wrap--dark' : ''}" dir="ltr" tabindex="0"><table class="tbl"><thead>${head}</thead><tbody>${body}</tbody></table></div>`;
   }
 
+  // What R printed. A printout of several lines (a table, a list) gets one block per line, like the code.
   function consoleChip(output) {
-    return `<code class="console-chip" dir="ltr">${esc(output)}</code>`;
+    const body = output.includes('\n')
+      ? lineBlocks(output.split('\n').map((l) => ({ text: l, html: esc(l) })))
+      : esc(output);
+    return `<code class="console-chip${isErrorOutput(output) ? ' is-err' : ''}" dir="ltr">${body}</code>`;
   }
 
   function stepVisual(step, dark) {
@@ -703,7 +978,7 @@
       if (i !== skip) {
         if (hasVector(s)) {
           const marks = Array.isArray(s.vector.marks) ? s.vector.marks : [];
-          extra = `<bdi dir="ltr" class="inline-vec">${s.vector.values.map((v, j) => `<span class="iv m-${marks[j] || 'plain'}">${esc(v)}</span>`).join(' ')}</bdi>`;
+          extra = `<bdi dir="ltr" class="inline-vec">${s.vector.values.map((v, j) => `<span class="iv m-${markOf(marks[j])}">${esc(v)}</span>`).join(' ')}</bdi>`;
         } else if (hasTable(s)) {
           extra = tableViz(s.table, false);
         } else if (typeof s.output === 'string') {
@@ -718,12 +993,10 @@
     return `<span class="chip chip--level lv-${level}">${LEVELS[level]}</span>`;
   }
 
-  // classFor(i): true → 'is-done', or a class name ('is-done' / 'is-wrong'), or nothing.
-  function segments(total, currentIndex, classFor) {
+  function segments(total, currentIndex, isDone) {
     let html = '';
     for (let i = 0; i < total; i++) {
-      const done = classFor(i);
-      const cls = i === currentIndex ? 'is-current' : done === true ? 'is-done' : done || '';
+      const cls = i === currentIndex ? 'is-current' : isDone(i) ? 'is-done' : '';
       html += `<span class="${cls}"></span>`;
     }
     return `<div class="segments${total > 20 ? ' segments--dense' : ''}" aria-hidden="true" style="grid-template-columns: repeat(${total}, minmax(0, 1fr))">${html}</div>`;
@@ -739,6 +1012,17 @@
         <div class="strip-time">
           <span class="strip-label">${esc(label)}</span>
           <span class="strip-clock" id="timer-clock" dir="ltr" role="timer">0:00</span>
+        </div>
+      </div>`;
+  }
+
+  // The exam without time mode: a calm strip with how many questions are answered, no clock.
+  function progressStrip(answered, total) {
+    return `<div class="strip strip--calm" id="strip">
+        <span class="strip-icon">${icon('flask', 24)}</span>
+        <div class="strip-mid">
+          <span class="strip-text" id="strip-text">עניתם על ${answered} מתוך ${total}</span>
+          <span class="bar"><span class="bar-fill" id="answered-bar" style="width:${(100 * answered) / total}%"></span></span>
         </div>
       </div>`;
   }
@@ -761,30 +1045,12 @@
 
   function optionsList(q, selected) {
     return `<ul class="options" role="list">${q.options.map((opt, i) => `<li>
-        <button type="button" class="option${opt.length > 18 ? ' option--long' : ''}" data-action="pick" data-index="${i}" aria-pressed="${selected === i}">
+        <button type="button" class="option${isTextOption(opt) ? ' option--text' : opt.length > 18 ? ' option--long' : ''}" data-action="pick" data-index="${i}" aria-pressed="${selected === i}">
           <span class="option-letter">${LETTERS[i]}</span>
-          <span class="option-value" dir="ltr">${esc(opt)}</span>
+          <span class="option-value" dir="${optionDir(opt)}">${optionMarkup(opt)}</span>
           <svg class="option-check" width="22" height="22" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="10"/><path d="m7.5 12.5 3 3 6-6.5" fill="none" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
         </button>
       </li>`).join('')}</ul>`;
-  }
-
-  // The options again, read-only: the chosen answer and the right one are marked, nothing can be picked.
-  function staticOptions(q, chosen) {
-    return `<ul class="options" role="list">${q.options.map((opt, i) => {
-      const isRight = i === q.answer;
-      const isWrong = i === chosen && !isRight;
-      const mark = isRight
-        ? `<span class="option-mark">${icon('check', 16, 3)}${i === chosen ? 'התשובה שלכם' : 'התשובה הנכונה'}</span>`
-        : isWrong ? `<span class="option-mark">${icon('close', 16, 3)}התשובה שלכם</span>` : '';
-      return `<li>
-        <div class="option option--static${isRight ? ' is-right' : ''}${isWrong ? ' is-wrong' : ''}${opt.length > 18 ? ' option--long' : ''}">
-          <span class="option-letter">${LETTERS[i]}</span>
-          <span class="option-value" dir="ltr">${esc(opt)}</span>
-          ${mark}
-        </div>
-      </li>`;
-    }).join('')}</ul>`;
   }
 
   function questionCard(q, logLabel, chips) {
@@ -793,7 +1059,7 @@
           <span class="qcard-log">${esc(logLabel)}</span>
           <span class="qcard-chips">${chips}</span>
         </div>
-        <h1 class="qtitle">מה יהיה הפלט?</h1>
+        <h1 class="qtitle${q.prompt.length > 20 ? ' qtitle--long' : ''}">${fmt(q.prompt)}</h1>
         ${q.context ? `<p class="qcontext">${fmt(q.context)}</p>` : ''}
         ${codeBlock(q.code)}
       </section>`;
@@ -808,23 +1074,28 @@
   }
 
   function sizeClass(text) {
+    if (isTextOption(text)) return ' is-text';
     return text.length > 16 ? ' is-xlong' : text.length > 9 ? ' is-long' : '';
   }
 
-  // "Your answer" vs "right answer" boxes.
+  function cmpValue(q, index, struck) {
+    const opt = q.options[index];
+    return `<span class="cmp-value${struck ? ' is-struck' : ''}${sizeClass(opt)}" dir="${optionDir(opt)}"><span class="sr-only">${LETTERS[index]}: </span>${optionMarkup(opt)}</span>`;
+  }
+
+  // "Your answer" vs "right answer" boxes (stacked when an answer is a sentence or long).
   function compareBoxes(q, chosen) {
     const right = q.options[q.answer];
-    const mine = chosen == null
-      ? '<span class="cmp-none">לא נבחרה תשובה</span>'
-      : `<span class="cmp-value is-struck${sizeClass(q.options[chosen])}" dir="ltr"><span class="sr-only">${LETTERS[chosen]}: </span>${esc(q.options[chosen])}</span>`;
-    return `<div class="compare">
+    const mine = chosen == null ? '<span class="cmp-none">לא נבחרה תשובה</span>' : cmpValue(q, chosen, true);
+    const wide = [right, chosen == null ? '' : q.options[chosen]].some((o) => isTextOption(o) || o.length > 22);
+    return `<div class="compare${wide ? ' compare--stack' : ''}">
         <div class="cmp cmp--wrong">
           <span class="cmp-label">${icon('close', 13, 3)}התשובה שלכם</span>
           ${mine}
         </div>
         <div class="cmp cmp--right">
           <span class="cmp-label">${icon('check', 13, 3)}התשובה הנכונה</span>
-          <span class="cmp-value${sizeClass(right)}" dir="ltr"><span class="sr-only">${LETTERS[q.answer]}: </span>${esc(right)}</span>
+          ${cmpValue(q, q.answer, false)}
         </div>
       </div>`;
   }
@@ -838,27 +1109,31 @@
       </section>`;
   }
 
-  function resultRow(r, i, action) {
+  // An option inside a Hebrew sentence: an isolated LTR value, or RTL text for a Hebrew option.
+  function answerInline(opt) {
+    return `<bdi dir="${optionDir(opt)}" class="${isTextOption(opt) ? 'opt-text' : 'mono'}">${optionMarkup(opt)}</bdi>`;
+  }
+
+  function resultRow(r, i) {
     const q = r.q;
     const status = r.right
       ? `<span class="rr-icon is-right">${icon('checkCircle', 22, 2.2)}<span class="sr-only">נכון</span></span>`
       : `<span class="rr-icon is-wrong">${icon('xCircle', 22, 2.2)}<span class="sr-only">${r.chosen == null ? 'בלי תשובה' : 'שגוי'}</span></span>`;
-    return `<li><button type="button" class="result-row" data-action="${action}" data-index="${i}">
+    return `<li><button type="button" class="result-row" data-action="explain" data-index="${i}">
         ${status}
         <span class="rr-main">
           ${q.context ? `<span class="rr-context">${fmt(q.context.replace(/[:：]\s*$/, ''))}</span>` : ''}
           <code class="rr-code" dir="ltr">${esc(lastCodeLine(q))}</code>
-          <span class="rr-answer">התשובה הנכונה: <bdi dir="ltr" class="mono">${esc(q.options[q.answer])}</bdi></span>
+          <span class="rr-answer">התשובה הנכונה: ${answerInline(q.options[q.answer])}</span>
         </span>
         <span class="rr-go">${icon('chevronFwd', 18, 2.2)}</span>
       </button></li>`;
   }
 
-  // action: 'explain' opens a sheet; 'past' opens the question screen of a station run.
-  function resultList(results, title, action) {
+  function resultList(results, title) {
     return `<section class="card list-card" aria-labelledby="results-title">
         <h2 class="card-title" id="results-title">${esc(title)}</h2>
-        <ul class="results" role="list">${results.map((r, i) => resultRow(r, i, action || 'explain')).join('')}</ul>
+        <ul class="results" role="list">${results.map(resultRow).join('')}</ul>
       </section>`;
   }
 
@@ -932,18 +1207,26 @@
           <span class="st-end">${icon('lock', 18)}<span class="sr-only">נעולה</span></span>
         </button></li>`;
     }
+    // A cleared station keeps its count until every question in it was answered right:
+    // a run only draws some of the station's questions, so there is more to practise.
+    const count = `<span class="st-count" dir="ltr"><span class="sr-only">נפתרו </span>${done}/${qs.length}</span>`;
     const end = status === 'cleared'
-      ? `<span class="st-end is-cleared">${icon('checkCircle', 20, 2.2)}<span class="sr-only">הושלמה</span></span>`
-      : `<span class="st-end"><span class="st-count" dir="ltr"><span class="sr-only">נפתרו </span>${done}/${qs.length}</span>${icon('chevronFwd', 18, 2.4)}</span>`;
+      ? `<span class="st-end is-cleared">${done < qs.length ? count : ''}${icon('checkCircle', 20, 2.2)}<span class="sr-only">הושלמה</span></span>`
+      : `<span class="st-end">${count}${icon('chevronFwd', 18, 2.4)}</span>`;
     return `<li><button type="button" class="station${isCurrent ? ' is-current' : ''}${status === 'cleared' ? ' is-cleared' : ''}" data-action="station" data-id="${esc(st.id)}">
         <span class="st-icon">${icon(st.icon, 20)}</span>${text}${end}
       </button></li>`;
   }
 
+  function examSub(n) {
+    if (!n) return 'מבחן דמה · בקרוב';
+    return `מבחן דמה · ${n} שאלות${state.examTimed ? ' · על זמן' : ''}`;
+  }
+
   function examRow() {
     const unlocked = examUnlocked();
     const n = examSize();
-    const sub = n ? `מבחן דמה · ${n} שאלות · על זמן` : 'מבחן דמה · בקרוב';
+    const sub = examSub(n);
     const end = unlocked
       ? (state.examBest != null
         ? `<span class="st-end"><span class="st-best" dir="ltr"><span class="sr-only">השיא שלכם </span>${state.examBest}%</span>${icon('chevronFwd', 18, 2.4)}</span>`
@@ -968,6 +1251,54 @@
     return `<button type="button" class="btn btn--primary btn--big" data-action="exam">למבחן הדמה${icon('arrowFwd', 20, 2.4)}</button>`;
   }
 
+  function newRoundSub() {
+    const unseen = unseenCount();
+    if (!unseen) return 'כבר ראיתם את כל השאלות. הן יחזרו בסדר חדש.';
+    return unseen === 1 ? 'עוד שאלה אחת שעוד לא ראיתם מחכה בתחנות' : `עוד ${unseen} שאלות שעוד לא ראיתם מחכות בתחנות`;
+  }
+
+  function newRoundCard() {
+    return `<button type="button" class="new-round" data-action="new-round-ask">
+        <span class="new-round-icon">${icon('loop', 20, 2.2)}</span>
+        <span class="new-round-text">
+          <span class="new-round-title">מתחילים מחדש עם שאלות חדשות</span>
+          <span class="new-round-sub">${newRoundSub()}</span>
+        </span>
+        ${icon('chevronFwd', 18, 2.2)}
+      </button>`;
+  }
+
+  function askNewRound() {
+    openSheet({
+      title: 'מתחילים סבב חדש?',
+      body: `<p class="sheet-text">התחנות והתרופה יתחילו שוב מאפס, ובכל תחנה יגיעו קודם שאלות שעוד לא ראיתם. השאלות שכבר פתרתם, הדגימות המזוהמות והשיא במבחן הדמה נשמרים.</p>
+        <div class="sheet-actions">
+          <button type="button" class="btn btn--primary btn--grow" data-action="new-round">כן, מתחילים</button>
+          <button type="button" class="btn btn--ghost btn--grow" data-action="sheet-close">ביטול</button>
+        </div>`
+    });
+  }
+
+  // A new round: the stations' checkmarks and the outbreak start over. What was learned stays (mastered
+  // questions, mistakes to fix, the exam record). With lockStations on, the stations lock again from the
+  // first one, but the mock exam stays open.
+  function newRound() {
+    if (run && run.timer) run.timer.stop();
+    run = null;
+    state.round += 1;
+    state.stationsCleared = {};
+    state.roundRight = {};
+    state.briefed = {};
+    state.victoryShown = false;
+    state.cases = CFG.startCases;
+    state.casesToday = { date: todayKey(), delta: 0 };
+    touchToday();
+    save();
+    if (sheet) closeSheet(true);
+    renderHome();
+    toast(`סבב ${state.round} התחיל`);
+  }
+
   function renderHome(focus) {
     run = null;
     const cure = curePct();
@@ -978,6 +1309,7 @@
     const playable = playableStations();
     const cleared = playable.filter((s) => state.stationsCleared[s.id]).length;
     const mistakes = state.mistakes.length;
+    const meta = `${state.round > 1 ? `סבב ${state.round} · ` : ''}${cleared} מתוך ${playable.length} הושלמו`;
 
     const deltaHtml = delta === 0 ? '' : delta > 0
       ? `<span class="cases-delta is-up"><span aria-hidden="true">▲</span> <bdi dir="ltr">${thousands(delta)}</bdi> היום</span>`
@@ -1028,12 +1360,13 @@
         <section class="stations" aria-labelledby="stations-title">
           <div class="section-head">
             <h2 id="stations-title">תחנות במעבדה</h2>
-            <span class="section-meta">${cleared} מתוך ${playable.length} הושלמו</span>
+            <span class="section-meta">${meta}</span>
           </div>
           <ul class="station-list" role="list">
             ${STATIONS.map((st, i) => stationRow(st, i, i === current)).join('')}
             ${examRow()}
           </ul>
+          ${allCleared() ? newRoundCard() : ''}
           ${QUESTIONS.length ? '' : '<p class="empty-note">עוד אין שאלות במאגר. הן יתווספו בקרוב.</p>'}
         </section>
 
@@ -1045,56 +1378,45 @@
    * Station run and review mode
    * ================================================================ */
 
-  // Continues the saved run of the station, if there is one. `fresh`: start a new round instead.
-  // A finished run (all answered, or no samples left) opens its summary.
-  function startStation(id, fresh) {
+  function startStation(id, skipBriefing) {
     const st = STATIONS.find((s) => s.id === id);
     const qs = st ? stationQuestions(id) : [];
     if (!qs.length) return;
-    const saved = fresh ? null : state.stationRuns[id];
-    if (!saved && state.stationRuns[id]) {
-      delete state.stationRuns[id];
-      save();
-    }
-    run = saved
-      ? restoreStationRun(st, saved)
-      : { mode: 'station', station: st, questions: qs.slice(), index: 0, lives: CFG.livesPerRun, results: [] };
-    if (isRunOver()) {
-      finishRun(false);
+    if (st.intro && !state.briefed[id] && !skipBriefing) {
+      renderBriefing(st);
       return;
     }
+    run = { mode: 'station', station: st, questions: runQuestions(qs), index: 0, lives: CFG.livesPerRun, results: [] };
     showQuestion();
-    if (run.index > 0) toast(`ממשיכים מניסוי ${run.index + 1}`);
   }
 
-  function restoreStationRun(st, saved) {
-    const questions = saved.qids.map((qid) => Q_BY_ID.get(qid));
-    const results = [];
-    for (const q of questions) {
-      const a = saved.answers[q.id];
-      if (!a) break;
-      results.push({ q, chosen: a.chosen, right: a.chosen === q.answer, timeout: a.timeout, hint: a.hint });
-    }
-    const r = { mode: 'station', station: st, questions, index: results.length, lives: saved.lives, results };
-    // Questions added to the station after the run started join at the end (only while the run is going).
-    if (!isRunOver(r)) {
-      stationQuestions(st.id).forEach((q) => { if (!questions.includes(q)) questions.push(q); });
-    }
-    return r;
+  // The station's part of the story, before its first run in a round.
+  function renderBriefing(st) {
+    run = null;
+    const n = STATIONS.indexOf(st) + 1;
+    show('briefing', `<div class="screen screen--briefing">
+        ${topbar(`תחנה ${n} מתוך ${STATIONS.length}`, st.name, 'close', 'חזרה לתחנות', '')}
+        <section class="briefing">
+          <span class="briefing-icon">${icon(st.icon, 30, 2)}</span>
+          <span class="briefing-label">המשימה בתחנה ${n}</span>
+          <h1 class="briefing-title">${esc(st.name)}</h1>
+          <p class="briefing-story">${fmt(st.intro)}</p>
+          <p class="briefing-topic">מתרגלים כאן: ${esc(st.topic)}${st.topicCode ? ` <code dir="ltr">${esc(st.topicCode)}</code>` : ''}</p>
+        </section>
+        <div class="actions">
+          <button type="button" class="btn btn--primary btn--big" data-action="briefing-go" data-id="${esc(st.id)}">יוצאים לדרך${icon('arrowFwd', 20, 2.4)}</button>
+        </div>
+      </div>`);
+    announce(`${st.name}. ${st.intro.replace(/`/g, '')}`);
   }
 
-  // Saved after every answer, so the station continues from the same place next time.
-  function saveStationRun() {
-    const answers = {};
-    run.results.forEach((r) => { answers[r.q.id] = { chosen: r.chosen, timeout: r.timeout, hint: r.hint }; });
-    state.stationRuns[run.station.id] = { qids: run.questions.map((q) => q.id), answers, lives: run.lives };
-    if (isRunOver() && run.lives > 0) state.stationsCleared[run.station.id] = true;
-    save();
-  }
-
-  // Station run progress bar: answered questions show right (purple) or wrong (red).
-  function stationSegments(current) {
-    return segments(run.questions.length, current, (i) => (run.results[i] ? (run.results[i].right ? 'is-done' : 'is-wrong') : ''));
+  // A station run: per level (easy → hard) up to questionsPerRun questions, in random order, but questions
+  // never seen before come first, then ones not answered right yet, so a replay (or a new round) brings new ones.
+  function runQuestions(qs) {
+    const freshness = (q) => (state.mastered[q.id] ? 2 : state.attempts[q.id] ? 1 : 0);
+    return [1, 2, 3].flatMap((level) => shuffle(qs.filter((q) => q.level === level))
+      .sort((a, b) => freshness(a) - freshness(b))
+      .slice(0, CFG.perRun[level]));
   }
 
   function startReview() {
@@ -1114,73 +1436,32 @@
 
   function showQuestion() {
     const q = run.questions[run.index];
-    // Coming back from an earlier question (station runs): keep the choice, the hint and the clock.
-    const returning = run.openIndex === run.index;
-    if (!returning) {
-      run.openIndex = run.index;
-      run.selected = null;
-      run.hintUsed = false;
-      run.warned = false;
-      if (run.timer) run.timer.stop();
-      run.timer = null;
-    }
-    const useTimer = run.mode === 'station' && CFG.timerEnabled;
+    run.selected = null;
+    run.hintUsed = false;
+    run.warned = false;
+    run.timer = null;
+    const useTimer = run.mode === 'station' && state.timeMode;
     const chips = levelChip(q.level) + (state.streak >= 2 ? `<span class="chip chip--streak">${BOLT}${state.streak} ברצף</span>` : '');
     const logLabel = run.mode === 'review' ? `ניקוי דגימות · ${pad2(run.index + 1)}` : `יומן מעבדה · ניסוי ${pad2(run.index + 1)}`;
     const closeLabel = run.mode === 'review' ? 'חזרה למעבדה' : 'יציאה מהתחנה';
 
     show('question', `<div class="screen screen--question">
         ${runHeader('chevronBack', closeLabel)}
-        ${run.mode === 'station' ? stationSegments(run.index) : segments(run.questions.length, run.index, (i) => i < run.index)}
+        ${segments(run.questions.length, run.index, (i) => i < run.index)}
         ${useTimer ? timerStrip('הניסוי מחכה לתשובה שלכם', 'הדגימה מתקלקלת') : ''}
         ${questionCard(q, logLabel, chips)}
-        ${optionsList(q, run.selected)}
+        ${optionsList(q, null)}
         <div class="actions actions--row">
-          ${run.mode === 'station' && run.index > 0 ? `<button type="button" class="btn btn--ghost btn--icon" data-action="past" data-index="${run.index - 1}" aria-label="לניסוי הקודם">${icon('arrowBack', 20, 2.4)}</button>` : ''}
-          ${q.hint ? `<button type="button" class="btn btn--ghost${run.hintUsed ? ' is-used' : ''}" data-action="hint">${icon('bulb', 20)}רמז</button>` : ''}
-          <button type="button" class="btn btn--primary btn--grow" data-action="submit"${run.selected == null ? ' disabled' : ''}>הריצו את הניסוי</button>
+          ${q.hint ? `<button type="button" class="btn btn--ghost" data-action="hint">${icon('bulb', 20)}רמז</button>` : ''}
+          <button type="button" class="btn btn--primary btn--grow" data-action="submit" disabled>הריצו את הניסוי</button>
         </div>
       </div>`);
 
     if (useTimer) {
-      if (returning && run.timer) {
-        updateStrip(run.timer.left());
-        run.timer.release('browse');
-      } else {
-        run.timer = createTimer(secondsFor(q.level), updateStrip, () => submitAnswer(true));
-        if (document.hidden) run.timer.hold('hidden');
-        run.timer.start();
-      }
+      run.timer = createTimer(secondsFor(q.level), updateStrip, () => submitAnswer(true));
+      if (document.hidden) run.timer.hold('hidden');
+      run.timer.start();
     }
-  }
-
-  // An answered question of the station run, read-only: the code, the options with the given answer,
-  // and the explanation. The clock of the open question waits meanwhile.
-  function showPast(i) {
-    if (!run || run.mode !== 'station' || !run.results[i]) return;
-    if (screen === 'question' && run.timer) run.timer.hold('browse');
-    const r = run.results[i];
-    const q = r.q;
-    const last = run.results.length - 1;
-    const verdict = r.right
-      ? '<span class="chip chip--right">נכון</span>'
-      : `<span class="chip chip--wrong">${r.timeout ? 'הזמן נגמר' : 'טעות'}</span>`;
-    const primary = isRunOver()
-      ? `<button type="button" class="btn btn--primary btn--grow" data-action="station-summary">לסיכום התחנה</button>`
-      : `<button type="button" class="btn btn--primary btn--grow" data-action="resume">חזרה לניסוי ${run.index + 1}${icon('arrowFwd', 20, 2.4)}</button>`;
-    show('past', `<div class="screen screen--past">
-        ${topbar(run.station.name, `ניסוי ${i + 1} מתוך ${run.questions.length}`, 'close', 'חזרה לתחנות', lives(run.lives, CFG.livesPerRun))}
-        ${stationSegments(i)}
-        ${questionCard(q, `יומן מעבדה · ניסוי ${pad2(i + 1)}`, levelChip(q.level) + verdict)}
-        ${staticOptions(q, r.chosen)}
-        ${stepsFull(q)}
-        ${r.right || r.timeout ? '' : whyWrongCard(q, r.chosen)}
-        <div class="actions actions--row">
-          <button type="button" class="btn btn--ghost btn--icon" data-action="past" data-index="${i - 1}" aria-label="לניסוי הקודם"${i === 0 ? ' disabled' : ''}>${icon('arrowBack', 20, 2.4)}</button>
-          <button type="button" class="btn btn--ghost btn--icon" data-action="past" data-index="${i + 1}" aria-label="לניסוי הבא"${i >= last ? ' disabled' : ''}>${icon('arrowFwd', 20, 2.4)}</button>
-          ${primary}
-        </div>
-      </div>`);
   }
 
   function pickOption(index) {
@@ -1205,8 +1486,7 @@
     const rec = recordAnswer(q, right, true);
     if (run.mode === 'station' && !right) run.lives--;
     if (run.mode === 'review' && right) removeMistake(q.id);
-    run.results.push({ q, chosen, right, timeout: !!timeout, hint: run.hintUsed });
-    if (run.mode === 'station') saveStationRun();
+    run.results.push({ q, chosen, right });
     run.feedback = Object.assign({ q, chosen, right, timeout: !!timeout, hint: run.hintUsed }, rec);
     if (right) {
       renderSuccess();
@@ -1218,13 +1498,18 @@
       play('fail');
       announce(timeout
         ? `הזמן נגמר. התשובה הנכונה: ${LETTERS[q.answer]}`
-        : `טעות. התשובה הנכונה: ${LETTERS[q.answer]}${run.mode === 'station' ? `. נשארו ${run.lives} דגימות` : ''}`);
+        : `טעות. התשובה הנכונה: ${LETTERS[q.answer]}${run.mode === 'station' ? `. ${samplesLeftText(run.lives)}` : ''}`);
     }
   }
 
-  function isRunOver(r) {
-    const x = r || run;
-    return x.results.length >= x.questions.length || (x.mode === 'station' && x.lives <= 0);
+  function samplesLeftText(n) {
+    if (n === 1) return 'נשארה דגימה אחת';
+    if (n === 0) return 'לא נשארו דגימות';
+    return `נשארו ${n} דגימות`;
+  }
+
+  function isRunOver() {
+    return run.index + 1 >= run.questions.length || (run.mode === 'station' && run.lives <= 0);
   }
 
   function nextButton() {
@@ -1232,15 +1517,29 @@
     return `<button type="button" class="btn btn--primary btn--grow" data-action="next">${label}${icon('arrowFwd', 20, 2.4)}</button>`;
   }
 
+  // The code as typed into the R console ("> " and "+ " prompts), then what R printed.
+  function consoleLines(code, output) {
+    const prompts = consolePrompts(code);
+    const rows = code.split('\n').map((l, i) => ({ text: l, lead: 2, html: `<span class="rc-prompt">${esc(prompts[i])}</span> ${highlight(l)}` }));
+    if (output) {
+      const cls = `rc-out${isErrorOutput(output) ? ' is-err' : ''}`;
+      output.split('\n').forEach((l) => rows.push({ text: l, html: `<span class="${cls}">${esc(l)}</span>` }));
+    }
+    return lineBlocks(rows);
+  }
+
   function renderSuccess() {
     const f = run.feedback;
     const q = f.q;
     const heroIndex = q.explanation.findIndex((s) => hasVector(s) || hasTable(s));
     const output = printedOutput(q);
+    const right = q.options[q.answer];
+    const caption = !output
+      ? `<p class="hero-caption">התשובה הנכונה: <span class="hero-answer">${answerInline(right)}</span></p>`
+      : `<p class="hero-caption">${isErrorOutput(output) ? 'ולכן R עוצר עם שגיאה:' : 'ולכן הפלט הוא'} ${consoleChip(output)}</p>`;
     const heroVisual = heroIndex >= 0
-      ? `<div class="hero-visual">${stepVisual(q.explanation[heroIndex], true)}</div>
-         <p class="hero-caption">ולכן הפלט הוא ${consoleChip(output)}</p>`
-      : `<pre class="rconsole" dir="ltr" aria-label="קונסולת R">${q.code.split('\n').map((l, i) => `<span class="rc-prompt">${i ? '+' : '&gt;'}</span> ${highlight(l)}`).join('\n')}\n<span class="rc-out">${esc(output)}</span></pre>`;
+      ? `<div class="hero-visual">${stepVisual(q.explanation[heroIndex], true)}</div>${caption}`
+      : `<pre class="rconsole" dir="ltr" aria-label="קונסולת R">${consoleLines(q.code, output)}</pre>${output ? '' : caption}`;
 
     const gained = f.cureAfter - f.cureBefore;
     const slowed = -f.cases;
@@ -1311,7 +1610,6 @@
         </section>
 
         ${compareBoxes(q, f.chosen)}
-        <button type="button" class="btn btn--ghost btn--wide" data-action="show-question">${icon('eye', 20)}הצגת השאלה שוב</button>
         ${stepsFull(q)}
         ${f.timeout ? '' : whyWrongCard(q, f.chosen)}
 
@@ -1324,43 +1622,52 @@
 
   function nextAfterFeedback() {
     if (!run) return goHome();
-    if (isRunOver()) return finishRun(true);
+    if (isRunOver()) return finishRun();
     run.index++;
     showQuestion();
   }
 
-  // `celebrate`: the run was just finished (not a later visit to a finished station).
-  function finishRun(celebrate) {
+  function finishRun() {
     run.ended = true;
     if (run.mode === 'review') return renderReviewSummary();
     if (run.lives > 0) {
+      // Which stations were locked before this clear, so the summary can say whether one just opened.
+      run.lockedBefore = STATIONS.map((s, i) => stationStatus(i) === 'locked');
       state.stationsCleared[run.station.id] = true;
       save();
       renderStationSummary();
-      if (celebrate) {
-        play('success');
-        confetti();
-      }
+      play('success');
+      confetti();
     } else {
       renderRunFailed();
     }
   }
 
+  // The next station still to do in this round: the first open one after this one, else the first open
+  // one before it. null when every station is cleared (or the rest are locked).
   function nextStationAfter(id) {
     const from = STATIONS.findIndex((s) => s.id === id);
-    for (let i = from + 1; i < STATIONS.length; i++) {
-      if (stationStatus(i) === 'open' || stationStatus(i) === 'cleared') return STATIONS[i];
-    }
-    return null;
+    const order = STATIONS.map((s, i) => i).filter((i) => i > from).concat(STATIONS.map((s, i) => i).filter((i) => i < from));
+    const i = order.find((j) => stationStatus(j) === 'open');
+    return i == null ? null : STATIONS[i];
   }
 
   function renderStationSummary() {
     const right = run.results.filter((r) => r.right).length;
     const next = nextStationAfter(run.station.id);
-    const primary = next
-      ? `<button type="button" class="btn btn--primary btn--grow" data-action="station" data-id="${esc(next.id)}">לתחנה הבאה${icon('arrowFwd', 20, 2.4)}</button>`
-      : examUnlocked()
-        ? `<button type="button" class="btn btn--primary btn--grow" data-action="exam">למבחן הדמה${icon('arrowFwd', 20, 2.4)}</button>`
+    // This clear finished the cure: lead to the victory (goHome shows it once).
+    const cured = allCleared() && !state.victoryShown;
+    const primary = cured
+      ? `<button type="button" class="btn btn--primary btn--grow" data-action="home">לתרופה${icon('arrowFwd', 20, 2.4)}</button>`
+      : next
+        ? `<button type="button" class="btn btn--primary btn--grow" data-action="station" data-id="${esc(next.id)}">לתחנה הבאה${icon('arrowFwd', 20, 2.4)}</button>`
+        : examUnlocked()
+          ? `<button type="button" class="btn btn--primary btn--grow" data-action="exam">למבחן הדמה${icon('arrowFwd', 20, 2.4)}</button>`
+          : '';
+    const caption = cured
+      ? '<p class="hero-caption">כל התחנות הושלמו: <b>התרופה מוכנה!</b></p>'
+      : next
+        ? `<p class="hero-caption">${run.lockedBefore[STATIONS.indexOf(next)] ? 'נפתחה תחנה חדשה' : 'התחנה הבאה'}: <b>${esc(next.name)}</b></p>`
         : '';
     show('summary', `<div class="screen screen--summary">
         ${topbar(run.station.name, 'סיכום התחנה', 'close', 'חזרה לתחנות', '')}
@@ -1371,14 +1678,15 @@
           </div>
           <div class="hero-stats">
             <div><span class="hs-num" dir="ltr">${right}/${run.results.length}</span><span class="hs-label">תשובות נכונות</span></div>
-            <div>${lives(run.lives, CFG.livesPerRun, true)}<span class="hs-label">${run.lives === 1 ? 'נשארה דגימה אחת' : `נשארו ${run.lives} דגימות`}</span></div>
+            <div>${lives(run.lives, CFG.livesPerRun, true)}<span class="hs-label">${samplesLeftText(run.lives)}</span></div>
           </div>
-          ${next ? `<p class="hero-caption">${stationStatus(STATIONS.indexOf(next)) === 'cleared' ? 'התחנה הבאה' : 'נפתחה תחנה חדשה'}: <b>${esc(next.name)}</b></p>` : ''}
+          ${run.station.done ? `<p class="hero-story">${fmt(run.station.done)}</p>` : ''}
+          ${caption}
         </section>
-        ${resultList(run.results, 'מה עשיתם בתחנה', 'past')}
+        ${resultList(run.results, 'הניסויים בתחנה')}
         <div class="actions actions--row">
-          <button type="button" class="btn btn--ghost" data-action="station-new" data-id="${esc(run.station.id)}">${icon('loop', 20, 2.4)}סבב חדש</button>
-          ${primary || '<button type="button" class="btn btn--primary btn--grow" data-action="home">לתחנות</button>'}
+          ${cured ? '' : `<button type="button" class="btn btn--ghost${primary ? '' : ' btn--grow'}" data-action="home">לתחנות</button>`}
+          ${primary}
         </div>
       </div>`);
     announce(`התחנה הושלמה! ${right} מתוך ${run.results.length} נכונות`);
@@ -1396,7 +1704,9 @@
             <div class="hero-titles">
               <span class="hero-label hero-label--hazard">${esc(run.station.name)}</span>
               <h1 class="hero-title">כל הדגימות התקלקלו</h1>
-              <span class="hero-sub">התחנה עוד לא הושלמה. קראו את ההסברים ונסו שוב.</span>
+              <span class="hero-sub">${state.stationsCleared[run.station.id]
+                ? 'התחנה כבר הושלמה, וההתקדמות שלכם נשמרה. קראו את ההסברים ונסו שוב לתרגול.'
+                : 'התחנה עוד לא הושלמה. קראו את ההסברים ונסו שוב.'}</span>
             </div>
           </div>
           <div class="hero-stats hero-stats--fail">
@@ -1404,10 +1714,10 @@
             <div><span class="hs-num hs-num--red" dir="ltr">${wrong}</span><span class="hs-label">טעויות</span></div>
           </div>
         </section>
-        ${resultList(run.results, 'מה עשיתם בתחנה', 'past')}
+        ${resultList(run.results, 'מה עניתם')}
         <div class="actions actions--row">
           <button type="button" class="btn btn--ghost" data-action="home">לתחנות</button>
-          <button type="button" class="btn btn--primary btn--grow" data-action="station-new" data-id="${esc(run.station.id)}">${icon('loop', 20, 2.4)}נסו שוב את התחנה</button>
+          <button type="button" class="btn btn--primary btn--grow" data-action="station" data-id="${esc(run.station.id)}">${icon('loop', 20, 2.4)}נסו שוב את התחנה</button>
         </div>
       </div>`);
     announce('כל הדגימות התקלקלו. נסו שוב את התחנה.');
@@ -1431,7 +1741,7 @@
         ${resultList(run.results, 'הדגימות שבדקתם')}
         <div class="actions actions--row">
           ${left ? '<button type="button" class="btn btn--ghost" data-action="review">עוד סבב</button>' : ''}
-          <button type="button" class="btn btn--primary btn--grow" data-action="home">חזרה למעבדה${icon('arrowFwd', 20, 2.4)}</button>
+          <button type="button" class="btn btn--primary btn--grow" data-action="home">חזרה למעבדה</button>
         </div>
       </div>`);
     announce(`נוקו ${cleaned} מתוך ${run.results.length} דגימות`);
@@ -1443,11 +1753,31 @@
 
   function startExam() {
     if (!examUnlocked()) return;
-    const qs = shuffle(QUESTIONS.slice()).slice(0, examSize());
-    run = { mode: 'exam', questions: qs, index: 0, answers: qs.map(() => null), results: [] };
-    run.timer = createTimer(qs.length * CFG.examSecondsPerQuestion, updateStrip, () => submitExam(true));
+    const qs = examQuestions();
+    run = { mode: 'exam', questions: qs, index: 0, answers: qs.map(() => null), results: [], timer: null };
+    // The exam clock is on unless the student turned "מבחן הדמה על זמן" off.
+    if (state.examTimed) run.timer = createTimer(qs.length * CFG.examSecondsPerQuestion, updateStrip, () => submitExam(true));
     renderExamQuestion();
-    run.timer.start();
+    if (run.timer) run.timer.start();
+  }
+
+  // Like the real exam: questions from every station, in station (lesson) order, easy → hard
+  // within a station. Stations take turns (in random order) so all of them are represented, and
+  // each station's turns go round its levels, so it gives an easy, a medium and a hard one.
+  function examQuestions() {
+    const pools = shuffle(playableStations().map((st) => {
+      const byLevel = shuffle([1, 2, 3].map((level) => shuffle(stationQuestions(st.id).filter((q) => q.level === level))));
+      const pool = [];
+      while (byLevel.some((l) => l.length)) byLevel.forEach((l) => { if (l.length) pool.push(l.pop()); });
+      return pool;
+    }));
+    const picked = [];
+    for (let turn = 0; picked.length < examSize() && pools.some((p) => p.length); turn++) {
+      const pool = pools[turn % pools.length];
+      if (pool.length) picked.push(pool.shift());
+    }
+    const stationOrder = (q) => STATIONS.findIndex((st) => st.id === q.station);
+    return picked.sort((a, b) => stationOrder(a) - stationOrder(b) || a.level - b.level);
   }
 
   function answeredCount() {
@@ -1462,7 +1792,7 @@
     show('question', `<div class="screen screen--question screen--exam">
         ${topbar('מכינים את התרופה', `שאלה ${run.index + 1} מתוך ${n}`, 'close', 'יציאה מהמבחן', submitSmall)}
         <div id="exam-segments">${segments(n, run.index, (i) => run.answers[i] != null)}</div>
-        ${timerStrip(`עניתם על ${answeredCount()} מתוך ${n}`, 'זמן למבחן')}
+        ${run.timer ? timerStrip(`עניתם על ${answeredCount()} מתוך ${n}`, 'זמן למבחן') : progressStrip(answeredCount(), n)}
         ${questionCard(q, `מבחן דמה · שאלה ${pad2(run.index + 1)}`, levelChip(q.level))}
         ${optionsList(q, run.answers[run.index])}
         <div class="actions actions--row">
@@ -1472,13 +1802,15 @@
             : `<button type="button" class="btn btn--primary btn--grow" data-action="exam-next">הבאה${icon('arrowFwd', 20, 2.4)}</button>`}
         </div>
       </div>`);
-    updateStrip(run.timer.left());
+    if (run.timer) updateStrip(run.timer.left());
   }
 
   function updateExamProgress() {
     const n = run.questions.length;
     const text = document.getElementById('strip-text');
     if (text) text.textContent = `עניתם על ${answeredCount()} מתוך ${n}`;
+    const bar = document.getElementById('answered-bar');
+    if (bar) bar.style.width = `${(100 * answeredCount()) / n}%`;
     const seg = document.getElementById('exam-segments');
     if (seg) seg.innerHTML = segments(n, run.index, (i) => run.answers[i] != null);
   }
@@ -1500,15 +1832,15 @@
       title: 'להגיש את המבחן?',
       body: `<p class="sheet-text">${missing === 1 ? 'נשארה שאלה אחת בלי תשובה.' : `נשארו ${missing} שאלות בלי תשובה.`} שאלה בלי תשובה נחשבת טעות.</p>
         <div class="sheet-actions">
-          <button type="button" class="btn btn--ghost btn--grow" data-action="sheet-close">חזרה למבחן</button>
           <button type="button" class="btn btn--primary btn--grow" data-action="exam-confirm">הגשה</button>
+          <button type="button" class="btn btn--ghost btn--grow" data-action="sheet-close">חזרה למבחן</button>
         </div>`
     });
   }
 
   function submitExam(auto) {
     if (!run || run.mode !== 'exam' || run.ended) return;
-    run.timer.stop();
+    if (run.timer) run.timer.stop();
     if (sheet) closeSheet();
     run.ended = true;
     run.results = run.questions.map((q, i) => ({ q, chosen: run.answers[i], right: run.answers[i] === q.answer }));
@@ -1527,7 +1859,13 @@
   function renderExamResult() {
     const e = run.exam;
     const total = run.results.length;
-    const newBest = e.prevBest == null || e.score > e.prevBest;
+    // A trophy only for a real score: a first exam above 0%, or one that beats the earlier best.
+    const newBest = e.score > 0 && (e.prevBest == null || e.score > e.prevBest);
+    const bestChip = newBest
+      ? `<span class="best-chip is-new">${icon('trophy', 16)}שיא חדש!</span>`
+      : e.prevBest == null
+        ? '' // a first exam at 0%: no record to show
+        : `<span class="best-chip">השיא שלכם: <bdi dir="ltr">${state.examBest}%</bdi></span>`;
     show('summary', `<div class="screen screen--summary">
         ${topbar('מכינים את התרופה', 'תוצאות המבחן', 'close', 'חזרה למעבדה', '')}
         <section class="hero hero--exam">
@@ -1535,12 +1873,12 @@
           <h1 class="sr-only">תוצאות המבחן: ${e.score}%</h1>
           <span class="score" dir="ltr" aria-hidden="true">${e.score}%</span>
           <span class="score-sub">${e.right} מתוך ${total} נכונות</span>
-          <span class="best-chip${newBest ? ' is-new' : ''}">${newBest ? `${icon('trophy', 16)}שיא חדש!` : `השיא שלכם: <bdi dir="ltr">${state.examBest}%</bdi>`}</span>
+          ${bestChip}
         </section>
         ${resultList(run.results, 'כל השאלות')}
         <div class="actions actions--row">
           <button type="button" class="btn btn--ghost" data-action="exam">מבחן חדש</button>
-          <button type="button" class="btn btn--primary btn--grow" data-action="home">חזרה למעבדה${icon('arrowFwd', 20, 2.4)}</button>
+          <button type="button" class="btn btn--primary btn--grow" data-action="home">חזרה למעבדה</button>
         </div>
       </div>`);
     announce(`${e.auto ? 'הזמן נגמר. ' : ''}ציון: ${e.score}%. ${e.right} מתוך ${total} נכונות.`);
@@ -1555,16 +1893,18 @@
         <section class="victory">
           <span class="victory-badge">${icon('flask', 40, 2)}</span>
           <h1 class="victory-title">עצרתם את ההתפרצות!</h1>
-          <p class="victory-sub">התרופה מוכנה. כל הכבוד!</p>
+          <p class="victory-sub">${state.round > 1 ? `סיימתם את סבב ${state.round}. ` : ''}התרופה מוכנה. כל הכבוד!</p>
           ${mapSvg(0.6, true)}
           <div class="victory-stats">
-            <div><span class="vs-num" dir="ltr">${QUESTIONS.length}</span><span class="vs-label">שאלות</span></div>
+            <div><span class="vs-num" dir="ltr">${masteredIn(QUESTIONS)}</span><span class="vs-label">שאלות נפתרו</span></div>
             <div><span class="vs-num" dir="ltr">${state.bestStreak}</span><span class="vs-label">השיא ברצף</span></div>
             <div><span class="vs-num" dir="ltr">${Math.max(1, state.daysPlayed.length)}</span><span class="vs-label">ימים</span></div>
           </div>
         </section>
+        <p class="victory-next">${newRoundSub()}</p>
         <div class="actions">
-          <button type="button" class="btn btn--primary btn--big" data-action="home">חזרה למעבדה${icon('arrowFwd', 20, 2.4)}</button>
+          <button type="button" class="btn btn--primary btn--big" data-action="new-round">${icon('loop', 20, 2.4)}מתחילים מחדש עם שאלות חדשות</button>
+          <button type="button" class="btn btn--ghost btn--big" data-action="home">חזרה למעבדה</button>
         </div>
       </div>`, focus);
     play('victory');
@@ -1576,7 +1916,7 @@
    * Sheets (bottom dialogs)
    * ================================================================ */
 
-  let sheet = null; // { el, onClose, returnFocus }
+  let sheet = null; // { el, onClose, returnFocus, explainIndex (an explanation sheet: its result's index) }
 
   function openSheet(opts) {
     const returnFocus = sheet ? sheet.returnFocus : document.activeElement;
@@ -1593,8 +1933,9 @@
       </div>`;
     el.addEventListener('click', (e) => { if (e.target === el) closeSheet(); });
     sheetRoot.appendChild(el);
+    sheetShownAt = performance.now();
     app.inert = true;
-    sheet = { el, onClose: opts.onClose, returnFocus };
+    sheet = { el, onClose: opts.onClose, returnFocus, explainIndex: opts.explainIndex };
     guardHistory();
     const first = el.querySelector(opts.focus || '#sheet-title');
     if (first) first.focus({ preventScroll: true });
@@ -1606,9 +1947,11 @@
     const s = sheet;
     sheet = null;
     s.el.remove();
+    screenShownAt = performance.now();
     app.inert = false;
     if (s.onClose) s.onClose();
     if (!replacing && s.returnFocus && document.contains(s.returnFocus)) s.returnFocus.focus({ preventScroll: true });
+    if (!replacing) releaseHistory();
   }
 
   // Keep keyboard focus inside the open sheet; Escape closes it.
@@ -1624,10 +1967,12 @@
     if (!items.length) return;
     const first = items[0];
     const last = items[items.length - 1];
-    if (e.shiftKey && (document.activeElement === first || !sheet.el.contains(document.activeElement))) {
+    // Focus on the title (tabindex -1) or on <body> is not in the list: wrap from there too.
+    const inside = items.includes(document.activeElement);
+    if (e.shiftKey && (document.activeElement === first || !inside)) {
       e.preventDefault();
       last.focus();
-    } else if (!e.shiftKey && document.activeElement === last) {
+    } else if (!e.shiftKey && (document.activeElement === last || !inside)) {
       e.preventDefault();
       first.focus();
     }
@@ -1645,31 +1990,19 @@
     });
   }
 
-  // Only the mock exam asks before leaving (its clock keeps running meanwhile).
   function openExitConfirm() {
+    const exam = run.mode === 'exam';
+    const current = run;
+    // The station clock pauses while deciding; the exam clock keeps running.
+    if (!exam && current.timer) current.timer.hold('confirm');
     openSheet({
-      title: 'לצאת מהמבחן?',
-      body: `<p class="sheet-text">התשובות שסימנתם לא יישמרו.</p>
+      title: exam ? 'לצאת מהמבחן?' : 'לצאת מהניסוי?',
+      body: `<p class="sheet-text">${exam ? 'התשובות שסימנתם לא יישמרו.' : 'ההתקדמות בתחנה תאבד.'}</p>
         <div class="sheet-actions">
-          <button type="button" class="btn btn--danger btn--grow" data-action="confirm-exit">יציאה מהמבחן</button>
-          <button type="button" class="btn btn--primary btn--grow" data-action="sheet-close">חזרה למבחן</button>
-        </div>`
-    });
-  }
-
-  // After a wrong answer: look at the question again (code + options), without answering again.
-  function openQuestionAgain() {
-    const f = run && run.feedback;
-    if (!f) return;
-    const q = f.q;
-    openSheet({
-      title: `${run.mode === 'review' ? 'ניקוי דגימות' : 'ניסוי'} ${pad2(run.index + 1)}`,
-      wide: true,
-      body: `<p class="sheet-text">מה יהיה הפלט?</p>
-        ${q.context ? `<p class="qcontext">${fmt(q.context)}</p>` : ''}
-        ${codeBlock(q.code)}
-        ${staticOptions(q, f.chosen)}
-        <div class="sheet-actions"><button type="button" class="btn btn--primary btn--grow" data-action="sheet-close">חזרה להסבר</button></div>`
+          <button type="button" class="btn btn--danger btn--grow" data-action="confirm-exit">${exam ? 'יציאה מהמבחן' : 'יציאה מהתחנה'}</button>
+          <button type="button" class="btn btn--primary btn--grow" data-action="sheet-close">${exam ? 'חזרה למבחן' : 'ממשיכים בניסוי'}</button>
+        </div>`,
+      onClose: () => { if (!exam && current.timer) current.timer.release('confirm'); }
     });
   }
 
@@ -1678,12 +2011,14 @@
     if (!r) return;
     const q = r.q;
     const verdict = r.right
-      ? `<p class="verdict is-right">${icon('checkCircle', 18, 2.2)}עניתם נכון: <bdi dir="ltr" class="mono">${esc(q.options[q.answer])}</bdi></p>`
+      ? `<p class="verdict is-right">${icon('checkCircle', 18, 2.2)}<span>עניתם נכון: ${answerInline(q.options[q.answer])}</span></p>`
       : compareBoxes(q, r.chosen);
     openSheet({
       title: `${run.mode === 'exam' ? 'שאלה' : 'ניסוי'} ${pad2(index + 1)}`,
       wide: true,
-      body: `${q.context ? `<p class="qcontext">${fmt(q.context)}</p>` : ''}
+      explainIndex: index,
+      body: `<p class="explain-prompt">${fmt(q.prompt)}</p>
+        ${q.context ? `<p class="qcontext">${fmt(q.context)}</p>` : ''}
         ${codeBlock(q.code)}
         ${verdict}
         ${stepsFull(q)}
@@ -1698,30 +2033,56 @@
   function openAbout() {
     openSheet({
       title: 'איך משחקים?',
-      body: `<ul class="bullets" role="list">
-          <li>כל ניסוי במעבדה הוא שאלה מהמבחן: קוד R קצר, ואתם בוחרים מה יהיה הפלט.</li>
+      body: `${typeof RAW.story === 'string' && RAW.story ? `<p class="about-story">${fmt(RAW.story)}</p>` : ''}
+        <ul class="bullets" role="list">
+          <li>כל ניסוי במעבדה הוא שאלה בסגנון המבחן: קוד R קצר, ואתם בוחרים מה יהיה הפלט.</li>
           <li>תשובה נכונה מקדמת את התרופה ומאטה את ההתפשטות. טעות עולה בדגימה, ובכל תחנה יש ${CFG.livesPerRun} דגימות.</li>
           <li>אחרי כל תשובה יש הסבר צעד אחר צעד, ואפשר לנסות את הקוד ב-R.</li>
-          <li>ההתקדמות בכל תחנה נשמרת: אפשר לצאת ולהמשיך מאותו ניסוי, ולחזור אחורה לניסויים שכבר עניתם עליהם.</li>
-          <li>השאלות שטעיתם בהן מחכות ב"ניקוי דגימות". בסוף מחכה מבחן דמה על זמן, כמו במבחן האמיתי.</li>
+          <li>${CFG.lockStations
+            ? `התחנות נפתחות אחת אחרי השנייה: כל תחנה נפתחת כשמסיימים את זו שלפניה${examUnlocked() ? '' : ', ומבחן הדמה נפתח אחרי כולן'}.`
+            : 'כל התחנות פתוחות: מתרגלים מה שרוצים, באיזה סדר שרוצים.'} השאלות שטעיתם בהן מחכות ב"ניקוי דגימות".</li>
+          <li>מבחן הדמה כולל שאלות מכל התחנות, והוא על זמן כמו המבחן האמיתי (אפשר לכבות את השעון כאן למטה).</li>
+          <li>כשכל התחנות הושלמו, התרופה מוכנה. אחר כך אפשר להתחיל מחדש עם שאלות חדשות: בכל תחנה יש הרבה יותר שאלות ממה שמופיע בסבב אחד.</li>
+          <li>רוצים שעון גם בתחנות? הפעילו את "מצב זמן בתחנות": לכל שאלה יש שעון, ושאלה שהזמן שלה נגמר נחשבת טעות.</li>
         </ul>
+        <div class="setting">
+          <span class="setting-text"><span class="setting-name" id="exam-timed-name">מבחן הדמה על זמן</span><span class="setting-sub" id="exam-timed-sub">${examMinutes()} דקות ל-${examSize()} שאלות, כמו במבחן</span></span>
+          <button type="button" class="switch" role="switch" aria-checked="${state.examTimed}" aria-labelledby="exam-timed-name" aria-describedby="exam-timed-sub" data-action="exam-timed"><span class="switch-knob"></span></button>
+        </div>
+        <div class="setting">
+          <span class="setting-text"><span class="setting-name" id="time-mode-name">מצב זמן בתחנות</span><span class="setting-sub" id="time-mode-sub">שעון לכל שאלה בתחנות</span></span>
+          <button type="button" class="switch" role="switch" aria-checked="${state.timeMode}" aria-labelledby="time-mode-name" aria-describedby="time-mode-sub" data-action="time-mode"><span class="switch-knob"></span></button>
+        </div>
         <div class="setting">
           <span class="setting-text"><span class="setting-name">צלילים</span><span class="setting-sub">צפצופים קטנים בתשובות</span></span>
           <button type="button" class="switch" role="switch" aria-checked="${state.sound}" aria-label="צלילים" data-action="sound"><span class="switch-knob"></span></button>
         </div>
-        <div class="setting setting--reset" id="reset-area">
-          <span class="setting-text"><span class="setting-name">איפוס ההתקדמות</span><span class="setting-sub">מוחק את כל מה ששמרנו במכשיר הזה</span></span>
-          <button type="button" class="btn btn--danger btn--small" data-action="reset-ask">איפוס</button>
-        </div>
-        <p class="credit">שאלות לדוגמה. השאלות האמיתיות יתווספו בקרוב.</p>`
+        <div class="setting setting--reset" id="reset-area">${resetAreaHTML()}</div>
+        <p class="credit">השאלות מבוססות על חומר התרגולים של שבועות <bdi dir="ltr">1–7</bdi>.</p>`
     });
+  }
+
+  function resetAreaHTML() {
+    return `<span class="setting-text"><span class="setting-name">איפוס ההתקדמות</span><span class="setting-sub">מוחק את כל מה ששמרנו במכשיר הזה</span></span>
+          <button type="button" class="btn btn--danger btn--small" data-action="reset-ask">איפוס</button>`;
+  }
+
+  // "ביטול": the reset area goes back to its button in place, so the sheet keeps its scroll and focus.
+  function cancelReset() {
+    const area = document.getElementById('reset-area');
+    if (!area) return;
+    area.classList.remove('is-confirming');
+    sheetShownAt = performance.now(); // "איפוס" appears where "ביטול" was
+    area.innerHTML = resetAreaHTML();
+    area.querySelector('[data-action="reset-ask"]').focus({ preventScroll: true });
   }
 
   function askReset() {
     const area = document.getElementById('reset-area');
     if (!area) return;
     area.classList.add('is-confirming');
-    area.innerHTML = `<p class="setting-warn">${icon('warning', 18)}בטוח? כל ההתקדמות תימחק, ואי אפשר לבטל.</p>
+    sheetShownAt = performance.now(); // "כן, לאפס" appears where "איפוס" was
+    area.innerHTML = `<p class="setting-warn">${icon('warning', 18)}בטוחים? כל ההתקדמות תימחק, ואי אפשר לבטל.</p>
       <div class="sheet-actions">
         <button type="button" class="btn btn--ghost btn--grow" data-action="reset-cancel">ביטול</button>
         <button type="button" class="btn btn--danger btn--grow" data-action="reset-confirm">כן, לאפס</button>
@@ -1730,7 +2091,7 @@
   }
 
   function resetProgress() {
-    const sound = state.sound;
+    const { sound, timeMode, examTimed } = state; // settings survive a reset
     try {
       localStorage.removeItem(STORAGE_KEY);
     } catch (e) {
@@ -1739,7 +2100,10 @@
     if (run && run.timer) run.timer.stop();
     run = null;
     state = defaultState();
+    state.epoch = Date.now(); // wins over the older progress another open tab may still hold
     state.sound = sound;
+    state.timeMode = timeMode;
+    state.examTimed = examTimed;
     touchToday();
     save();
     if (sheet) closeSheet(true);
@@ -1761,6 +2125,28 @@
     });
     play('select');
     announce(state.sound ? 'הצלילים פועלים' : 'הצלילים כבויים');
+  }
+
+  // "מצב זמן בתחנות". It applies from the next question (the switch lives on the home screen's sheet).
+  function toggleTimeMode() {
+    state.timeMode = !state.timeMode;
+    save();
+    document.querySelectorAll('[data-action="time-mode"]').forEach((b) => b.setAttribute('aria-checked', String(state.timeMode)));
+    play('select');
+    announce(state.timeMode ? 'מצב זמן בתחנות פועל: לכל שאלה יש שעון.' : 'מצב זמן בתחנות כבוי: אין שעון בתחנות.');
+  }
+
+  const examMinutes = () => Math.round((examSize() * CFG.examSecondsPerQuestion) / 60);
+
+  // "מבחן הדמה על זמן". It applies from the next exam.
+  function toggleExamTimed() {
+    state.examTimed = !state.examTimed;
+    save();
+    document.querySelectorAll('[data-action="exam-timed"]').forEach((b) => b.setAttribute('aria-checked', String(state.examTimed)));
+    const sub = app.querySelector('.station--exam .st-topic');
+    if (sub) sub.textContent = examSub(examSize());
+    play('select');
+    announce(state.examTimed ? `מבחן הדמה על זמן: ${examMinutes()} דקות.` : 'מבחן הדמה בלי שעון.');
   }
 
   /* ================================================================
@@ -1791,15 +2177,24 @@
     return webRPromise;
   }
 
-  let tryQuestion = null;
-
-  function openTryR(q) {
-    tryQuestion = q;
+  // `back`: opened from an explanation sheet ({ index, top }): closing "נסו ב-R" goes back to that
+  // explanation, scrolled where it was.
+  function openTryR(q, back) {
     const rows = clamp(q.code.split('\n').length + 1, 4, 12);
+    const from = run;
     openSheet({
       title: 'נסו ב-R',
       wide: true,
-      focus: '#r-code',
+      // After closeSheet has returned focus; skipped if another sheet replaced this one or the screen changed.
+      onClose: back ? () => window.setTimeout(() => {
+        if (sheet || run !== from || !from || screen !== 'summary') return;
+        openExplain(back.index);
+        const box = sheet && sheet.el.querySelector('.sheet');
+        if (box) box.scrollTop = back.top;
+        // Keyboard and screen-reader users land back on the button they used.
+        const tryBtn = box && box.querySelector('[data-action="try-r"]');
+        if (tryBtn) tryBtn.focus({ preventScroll: true });
+      }) : undefined,
       body: `<p class="sheet-text">אפשר לשנות את הקוד ולהריץ שוב. מה R מדפיס?</p>
         <label class="sr-only" for="r-code">קוד R</label>
         <textarea id="r-code" class="r-code" dir="ltr" rows="${rows}" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off">${esc(q.code)}</textarea>
@@ -1812,32 +2207,47 @@
     });
   }
 
-  function setRStatus(html, kind) {
-    const el = document.getElementById('r-status');
+  function setRStatus(html, kind, box) {
+    const el = (box || document).querySelector('#r-status');
     if (!el) return;
     el.className = `r-status${kind ? ` is-${kind}` : ''}`;
     el.innerHTML = html;
   }
 
+  const focusLost = () => !document.activeElement || document.activeElement === document.body;
+
+  // R's status and output appear under the code and buttons: on a short screen (landscape, 320px)
+  // that is below the sheet's fold, so scroll the sheet to show them.
+  function reveal(el) {
+    if (el && el.isConnected) el.scrollIntoView({ block: 'nearest', behavior: reducedMotion() ? 'auto' : 'smooth' });
+  }
+
   async function runR() {
-    const codeEl = document.getElementById('r-code');
-    const btn = document.querySelector('[data-action="r-run"]');
-    const out = document.getElementById('r-out');
-    if (!codeEl || !btn) return;
+    // Everything is tied to this sheet: if it closes while R loads, a later sheet is left alone.
+    const box = sheet && sheet.el;
+    const codeEl = box && box.querySelector('#r-code');
+    const btn = box && box.querySelector('[data-action="r-run"]');
+    const out = box && box.querySelector('#r-out');
+    if (!codeEl || !btn || !out) return;
     const code = codeEl.value;
     btn.disabled = true;
-    setRStatus('<span class="spinner" aria-hidden="true"></span>טוענים את R… (בפעם הראשונה זה לוקח כמה שניות)', 'loading');
+    setRStatus('<span class="spinner" aria-hidden="true"></span>טוענים את R… (בפעם הראשונה זה לוקח כמה שניות)', 'loading', box);
+    reveal(box.querySelector('#r-status'));
 
     let webR;
     try {
       webR = await loadWebR();
     } catch (e) {
+      if (!box.isConnected) return;
       btn.disabled = false;
-      setRStatus(`${icon('warning', 18)}<span>לא הצלחנו לטעון את R כאן (אולי אין חיבור לאינטרנט). העתיקו את הקוד והריצו אותו ב-RStudio.</span>`, 'error');
+      setRStatus(`${icon('warning', 18)}<span>לא הצלחנו לטעון את R כאן (אולי אין חיבור לאינטרנט). העתיקו את הקוד והריצו אותו ב-RStudio.</span>`, 'error', box);
       // Copying is now the main way forward: swap the button styles.
-      const copy = document.querySelector('[data-action="r-copy"]');
+      const copy = box.querySelector('[data-action="r-copy"]');
       if (copy) copy.classList.replace('btn--ghost', 'btn--primary');
       btn.classList.replace('btn--primary', 'btn--ghost');
+      // Disabling the focused button dropped focus to <body>: put it on the next step.
+      if (copy && focusLost()) copy.focus({ preventScroll: true });
+      reveal(box.querySelector('#r-status'));
       return;
     }
 
@@ -1852,13 +2262,15 @@
     } finally {
       if (shelter) shelter.purge();
     }
-    if (!document.getElementById('r-out')) return; // the sheet was closed meanwhile
+    if (!box.isConnected) return; // the sheet was closed meanwhile
     btn.disabled = false;
-    setRStatus('', '');
+    if (focusLost()) btn.focus({ preventScroll: true });
+    setRStatus('', '', box);
     out.hidden = false;
     out.innerHTML = lines.length
-      ? lines.map((l) => `<span class="${l.type === 'stderr' ? 'r-err' : ''}">${esc(l.data)}</span>`).join('\n')
+      ? lineBlocks(lines.flatMap((l) => String(l.data).split('\n').map((t) => ({ text: t, html: `<span class="${l.type === 'stderr' ? 'r-err' : ''}">${esc(t)}</span>` }))))
       : '<span class="r-dim"># אין פלט</span>';
+    reveal(out);
     announce('הקוד רץ. הפלט מוצג למטה.');
   }
 
@@ -1873,6 +2285,7 @@
       ta.setAttribute('readonly', '');
       ta.className = 'copy-helper';
       (sheet ? sheet.el : document.body).appendChild(ta);
+      const prev = document.activeElement;
       ta.select();
       let ok = false;
       try {
@@ -1881,22 +2294,24 @@
         ok = false;
       }
       ta.remove();
+      if (prev && document.contains(prev)) prev.focus({ preventScroll: true });
       return ok;
     }
   }
 
   async function copyCode(btn) {
     const codeEl = document.getElementById('r-code');
-    const text = codeEl ? codeEl.value : (tryQuestion ? tryQuestion.code : '');
-    const ok = await copyText(text);
+    if (!codeEl) return;
+    const ok = await copyText(codeEl.value);
     if (ok) {
       btn.innerHTML = `${icon('check', 18, 2.6)}הקוד הועתק`;
       announce('הקוד הועתק. הדביקו אותו ב-RStudio.');
       window.setTimeout(() => { if (document.contains(btn)) btn.innerHTML = `${icon('copy', 18)}העתקת הקוד`; }, 2200);
-    } else if (codeEl) {
+    } else if (document.contains(codeEl)) {
       codeEl.focus();
       codeEl.select();
       setRStatus('לא הצלחנו להעתיק אוטומטית. הקוד מסומן: העתיקו אותו ידנית.', 'error');
+      reveal(document.getElementById('r-status'));
     }
   }
 
@@ -1906,22 +2321,24 @@
 
   const ACTIONS = {
     station: (el) => startStation(el.dataset.id),
-    'station-new': (el) => startStation(el.dataset.id, true),
-    'station-summary': () => { if (run && run.mode === 'station' && isRunOver()) finishRun(false); },
-    past: (el) => showPast(Number(el.dataset.index)),
-    resume: () => { if (run && run.mode === 'station' && !isRunOver()) showQuestion(); },
+    'briefing-go': (el) => {
+      state.briefed[el.dataset.id] = true;
+      save();
+      startStation(el.dataset.id, true);
+    },
     locked: (el) => toast(el.dataset.message),
     review: () => startReview(),
     exam: () => startExam(),
     home: () => goHome(true),
     about: () => openAbout(),
     sound: () => toggleSound(),
+    'time-mode': () => toggleTimeMode(),
+    'exam-timed': () => toggleExamTimed(),
     exit: () => requestExit(),
     pick: (el) => pickOption(Number(el.dataset.index)),
     hint: () => openHint(),
     submit: () => submitAnswer(false),
     next: () => nextAfterFeedback(),
-    'show-question': () => openQuestionAgain(),
     'exam-prev': () => examMove(-1),
     'exam-next': () => examMove(1),
     'exam-submit': () => askSubmitExam(),
@@ -1929,7 +2346,10 @@
     explain: (el) => openExplain(Number(el.dataset.index)),
     'try-r': (el) => {
       const q = el.dataset.qid ? Q_BY_ID.get(el.dataset.qid) : run && run.feedback && run.feedback.q;
-      if (q) openTryR(q);
+      const back = sheet && sheet.explainIndex != null
+        ? { index: sheet.explainIndex, top: sheet.el.querySelector('.sheet').scrollTop }
+        : null;
+      if (q) openTryR(q, back);
     },
     'r-run': () => runR(),
     'r-copy': (el) => copyCode(el),
@@ -1938,10 +2358,26 @@
       closeSheet(true);
       goHome();
     },
+    'new-round-ask': () => askNewRound(),
+    'new-round': () => newRound(),
     'reset-ask': () => askReset(),
-    'reset-cancel': () => openAbout(),
+    'reset-cancel': () => cancelReset(),
     'reset-confirm': () => resetProgress()
   };
+
+  // Capture phase, so it also stops the sheet backdrop's own click handler.
+  document.addEventListener('click', (e) => {
+    const target = e.target instanceof Element ? e.target : null;
+    if (!target || !(target.closest('[data-action]') || target.classList.contains('sheet-backdrop'))) return;
+    const now = performance.now();
+    const fresh = (app.contains(target) && now - screenShownAt < TAP_GUARD_MS) ||
+      (sheetRoot.contains(target) && now - sheetShownAt < TAP_GUARD_MS);
+    // e.detail > 1: the 2nd click of a double click/tap, never a deliberate new action.
+    if (fresh || e.detail > 1) {
+      e.stopPropagation();
+      e.preventDefault();
+    }
+  }, true);
 
   document.addEventListener('click', (e) => {
     const el = e.target.closest('[data-action]');
