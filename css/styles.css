@@ -570,6 +570,9 @@ b { font-weight: 700; }
 .qtitle code[dir="ltr"] { font-size: 0.8em; }
 .explain-prompt { font-weight: 700; font-size: 16px; line-height: 1.35; }
 .qcontext { font-size: 14px; line-height: 1.4; color: var(--ink-2); }
+/* What the people in the story want to find out (the code may not do it: see .bug-card). */
+.qgoal { font-size: 15px; font-weight: 600; line-height: 1.4; color: var(--ink); margin-top: -4px; }
+.qcontext + .qgoal { margin-top: -6px; }
 
 .code {
   background: var(--panel);
@@ -930,6 +933,23 @@ b { font-weight: 700; }
 .why-title { font-weight: 700; font-size: 14.5px; color: var(--warn-strong); margin-bottom: 3px; }
 .why-wrong p { font-size: 13.5px; line-height: 1.5; color: #4D3600; }
 .why-wrong code[dir="ltr"] { background: rgba(255, 255, 255, 0.7); }
+
+/* A hidden bug: the code doesn't do what the story wanted. */
+.bug-card {
+  background: var(--danger-soft);
+  border: 1px solid var(--danger-border);
+  border-radius: 14px;
+  padding: 12px 14px;
+  display: flex;
+  gap: 10px;
+}
+.bug-card.is-caught { background: var(--green-soft); border-color: #A8E2BE; }
+.bug-icon { color: var(--danger); flex: none; }
+.bug-card.is-caught .bug-icon { color: var(--green-ink); }
+.bug-title { font-weight: 700; font-size: 14.5px; color: var(--danger); margin-bottom: 3px; }
+.bug-card.is-caught .bug-title { color: var(--green-ink); }
+.bug-card p { font-size: 13.5px; line-height: 1.5; color: var(--ink-2); }
+.bug-card code[dir="ltr"] { background: rgba(255, 255, 255, 0.7); }
 
 /* ---------- Explanation visuals ---------- */
 

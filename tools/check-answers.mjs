@@ -130,6 +130,9 @@ try {
     if (!isText(q.hint)) report('missing hint');
     if (q.prompt !== undefined && !isText(q.prompt)) report('prompt must be a non-empty string');
     if (q.context !== undefined && typeof q.context !== 'string') report('context must be a string');
+    if (q.goal !== undefined && !isText(q.goal)) report('goal must be a non-empty string');
+    if (q.bug !== undefined && !isText(q.bug)) report('bug must be a non-empty string');
+    if (q.bug !== undefined && q.goal === undefined) report('a bug needs a goal (what the code was meant to do)');
     if (q.warning !== undefined && q.warning !== true && !isText(q.warning)) report('warning must be true or a piece of the warning text');
     if (q.expectError !== undefined && typeof q.expectError !== 'boolean') report('expectError must be true or false');
     if (!Array.isArray(q.explanation) || q.explanation.length === 0) report('missing explanation steps');
@@ -143,7 +146,7 @@ try {
     }
 
     // Unpaired backticks break the code formatting of the text.
-    const texts = [['hint', q.hint], ['prompt', q.prompt], ['context', q.context]];
+    const texts = [['hint', q.hint], ['prompt', q.prompt], ['context', q.context], ['goal', q.goal], ['bug', q.bug]];
     steps.forEach((s, k) => { if (isObject(s)) texts.push([`explanation step ${k + 1}`, s.text]); });
     if (q.whyWrong && typeof q.whyWrong === 'object') Object.entries(q.whyWrong).forEach(([k, w]) => texts.push([`whyWrong ${'abcd'[k] || k}`, w]));
     if (optionsOk) q.options.forEach((o, k) => { if (typeof o === 'string' && isTextOption(o)) texts.push([`option ${'abcd'[k]}`, o]); });

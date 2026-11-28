@@ -31,6 +31,11 @@ Progress is saved in each student's own browser (nothing is sent anywhere).
   buttons go back to the questions already answered (read-only: the code, the answer given, the explanation). When
   the run is over (all 9 answered, or no samples left) the station opens its summary ("מה עשיתם בתחנה", each row
   opens the question) and **"שאלות חדשות"** starts a new run. A new round drops the saved runs.
+- **What the story wants:** under the story, every question says what the people in it want to find out
+  ("רוצים לדעת כמה ..."). Usually the code does exactly that, so the story shows what R is for. In 36 of the 203
+  questions the code has a **hidden bug** and does something else (for example `week1 + week2 / 2` for an average).
+  After answering, a card explains the bug and the fix ("באג נסתר בקוד", or "תפסתם את הבאג!" when the answer was
+  right). The answers themselves are what R really prints, as always.
 - A wrong answer costs a sample and shows a step-by-step explanation of what R did, plus why that specific wrong
   answer is tempting. **"הצגת השאלה שוב"** shows the code and the 4 options again, read-only.
 - **The cure %** grows with right answers and reaches 100% when every station has been completed. Then
@@ -49,6 +54,9 @@ Progress is saved in each student's own browser (nothing is sent anywhere).
 1. Edit `js/questions.js`. The comment at the top of the file explains every field. In short, each question has:
    the R `code`, 4 `options` written like the exam, the `answer` (0 = a … 3 = d), a `hint`, an `explanation`
    (steps, optionally with a small vector / table / output picture), and `whyWrong` for each wrong option.
+   A `goal` line says what the people in the story want to find out; write it as a goal, not a question, and don't
+   give the answer away. Only when the code does **not** do that goal, add a `bug`: what went wrong and what should
+   have been written.
 2. In Hebrew text, put anything R-related inside backticks, for example `` `sum(x)` `` or `` `38.2 39.1` ``,
    so it is shown left to right. `**bold**` makes text bold.
 3. Check that every answer matches what R really prints (see the next section). Fix everything it reports

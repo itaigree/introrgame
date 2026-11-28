@@ -94,6 +94,7 @@
     play: '<path d="M7 5v14l11-7z"/>',
     trophy: '<path d="M8 21h8M12 17v4"/><path d="M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M17 5h3v2a3 3 0 0 1-3 3M7 5H4v2a3 3 0 0 0 3 3"/>',
     send: '<path d="M12 19V5M6 11l6-6 6 6"/>',
+    bug: '<path d="M8.5 9.5a3.5 3.5 0 0 1 7 0V15a3.5 3.5 0 0 1-7 0z"/><path d="M12 9.5V18.5M4 13h4.5M15.5 13H20M5 8l3.5 2M19 8l-3.5 2M5 18.5l3.5-2M19 18.5l-3.5-2M10 6.5 8.5 4.5M14 6.5l1.5-2"/>',
     eye: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/>'
   };
 
@@ -218,6 +219,8 @@
       level: q.level,
       prompt: typeof q.prompt === 'string' && q.prompt.trim() ? q.prompt.trim() : DEFAULT_PROMPT,
       context: typeof q.context === 'string' ? q.context : '',
+      goal: typeof q.goal === 'string' ? q.goal.trim() : '',
+      bug: typeof q.bug === 'string' ? q.bug.trim() : '',
       code: q.code.replace(/\s+$/, ''),
       options: q.options.map((o) => String(o)),
       answer: q.answer,
@@ -1114,8 +1117,25 @@
           <span class="qcard-chips">${chips}</span>
         </div>
         <h1 class="qtitle${q.prompt.length > 20 ? ' qtitle--long' : ''}">${fmt(q.prompt)}</h1>
-        ${q.context ? `<p class="qcontext">${fmt(q.context)}</p>` : ''}
+        ${storyLines(q)}
         ${codeBlock(q.code)}
+      </section>`;
+  }
+
+  // The story line, then (when there is one) what the people in the story want to find out. The story
+  // ends with ":" (leading into the code) only when there is no goal line after it.
+  function storyLines(q) {
+    const context = q.goal ? q.context.replace(/\s*[:：]\s*$/, '.') : q.context;
+    return (context ? `<p class="qcontext">${fmt(context)}</p>` : '') +
+      (q.goal ? `<p class="qgoal">${fmt(q.goal)}</p>` : '');
+  }
+
+  // After answering a question whose code doesn't do what the story wanted: what went wrong.
+  function bugCard(q, caught) {
+    if (!q.bug) return '';
+    return `<section class="bug-card${caught ? ' is-caught' : ''}">
+        <span class="bug-icon">${icon('bug', 22)}</span>
+        <div><h2 class="bug-title">${caught ? 'תפסתם את הבאג!' : 'באג נסתר בקוד'}</h2><p>${fmt(q.bug)}</p></div>
       </section>`;
   }
 
@@ -1595,6 +1615,7 @@
         ${stationSegments(i)}
         ${questionCard(q, `יומן מעבדה · ניסוי ${pad2(i + 1)}`, levelChip(q.level) + verdict)}
         ${staticOptions(q, r.chosen)}
+        ${bugCard(q, r.right)}
         ${stepsFull(q)}
         ${r.right || r.timeout ? '' : whyWrongCard(q, r.chosen)}
         <div class="actions actions--row">
@@ -1719,6 +1740,8 @@
           </span>
         </div>
 
+        ${bugCard(q, true)}
+
         <section class="card why-right" aria-labelledby="why-right-title">
           <div class="why-right-head">
             <h2 class="card-title" id="why-right-title">למה זה נכון?</h2>
@@ -1744,7 +1767,7 @@
           <div class="hero-fail-body">
             <span class="hazard-icon">${icon(f.timeout ? 'flask' : 'virus', 28)}</span>
             <div class="hero-titles">
-              <span class="hero-label hero-label--hazard">${f.timeout ? 'הזמן נגמר' : 'אוי, הדגימה זוהמה!'}</span>
+              <span class="hero-label hero-label--hazard">${f.timeout ? 'הזמן נגמר' : 'אוי, הדגימה הזדהמה!'}</span>
               <h1 class="hero-title">${f.timeout ? 'הדגימה התקלקלה' : 'הניסוי נכשל'}</h1>
               ${chips ? `<span class="hchips">${chips}</span>` : ''}
             </div>
@@ -1753,6 +1776,7 @@
 
         ${compareBoxes(q, f.chosen)}
         <button type="button" class="btn btn--ghost btn--wide" data-action="show-question">${icon('eye', 20)}הצגת השאלה שוב</button>
+        ${bugCard(q, false)}
         ${stepsFull(q)}
         ${f.timeout ? '' : whyWrongCard(q, f.chosen)}
 
@@ -2157,7 +2181,7 @@
       title: `${run.mode === 'review' ? 'ניקוי דגימות' : 'ניסוי'} ${pad2(run.index + 1)}`,
       wide: true,
       body: `<p class="explain-prompt">${fmt(q.prompt)}</p>
-        ${q.context ? `<p class="qcontext">${fmt(q.context)}</p>` : ''}
+        ${storyLines(q)}
         ${codeBlock(q.code)}
         ${staticOptions(q, f.chosen)}
         <div class="sheet-actions"><button type="button" class="btn btn--primary btn--grow" data-action="sheet-close">חזרה להסבר</button></div>`
@@ -2176,9 +2200,10 @@
       wide: true,
       explainIndex: index,
       body: `<p class="explain-prompt">${fmt(q.prompt)}</p>
-        ${q.context ? `<p class="qcontext">${fmt(q.context)}</p>` : ''}
+        ${storyLines(q)}
         ${codeBlock(q.code)}
         ${verdict}
+        ${bugCard(q, r.right)}
         ${stepsFull(q)}
         ${r.right ? '' : whyWrongCard(q, r.chosen)}
         <div class="sheet-actions">
@@ -2195,6 +2220,7 @@
         <ul class="bullets" role="list">
           <li>כל ניסוי במעבדה הוא שאלה בסגנון המבחן: קוד R קצר, ואתם בוחרים מה יהיה הפלט.</li>
           <li>תשובה נכונה מקדמת את התרופה ומאטה את ההתפשטות. טעות עולה בדגימה, ובכל תחנה יש ${CFG.livesPerRun} דגימות.</li>
+          <li>בכל ניסוי כתוב מה רוצים לדעת. אבל R עושה בדיוק את מה שכתוב בקוד, לא את מה שהתכוונו: לפעמים מסתתר בקוד באג, והפלט הוא לא מה שרצו. שימו לב!</li>
           <li>אחרי כל תשובה יש הסבר צעד אחר צעד, ואפשר לנסות את הקוד ב-R.</li>
           <li>ההתקדמות בכל תחנה נשמרת: אפשר לצאת ולהמשיך מאותו ניסוי, ולחזור אחורה לניסויים שכבר עניתם עליהם. כשהתחנה נגמרת רואים מה עשיתם, ו"שאלות חדשות" מתחיל אותה שוב.</li>
           <li>${CFG.lockStations
