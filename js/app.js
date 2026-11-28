@@ -88,7 +88,8 @@
     copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/>',
     play: '<path d="M7 5v14l11-7z"/>',
     trophy: '<path d="M8 21h8M12 17v4"/><path d="M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M17 5h3v2a3 3 0 0 1-3 3M7 5H4v2a3 3 0 0 0 3 3"/>',
-    send: '<path d="M12 19V5M6 11l6-6 6 6"/>'
+    send: '<path d="M12 19V5M6 11l6-6 6 6"/>',
+    eye: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/>'
   };
 
   function icon(name, size, strokeWidth) {
@@ -741,6 +742,24 @@
       </li>`).join('')}</ul>`;
   }
 
+  // The options again, read-only: the chosen answer and the right one are marked, nothing can be picked.
+  function staticOptions(q, chosen) {
+    return `<ul class="options" role="list">${q.options.map((opt, i) => {
+      const isRight = i === q.answer;
+      const isWrong = i === chosen && !isRight;
+      const mark = isRight
+        ? `<span class="option-mark">${icon('check', 16, 3)}${i === chosen ? 'התשובה שלכם' : 'התשובה הנכונה'}</span>`
+        : isWrong ? `<span class="option-mark">${icon('close', 16, 3)}התשובה שלכם</span>` : '';
+      return `<li>
+        <div class="option option--static${isRight ? ' is-right' : ''}${isWrong ? ' is-wrong' : ''}${opt.length > 18 ? ' option--long' : ''}">
+          <span class="option-letter">${LETTERS[i]}</span>
+          <span class="option-value" dir="ltr">${esc(opt)}</span>
+          ${mark}
+        </div>
+      </li>`;
+    }).join('')}</ul>`;
+  }
+
   function questionCard(q, logLabel, chips) {
     return `<section class="card qcard">
         <div class="qcard-head">
@@ -1177,6 +1196,7 @@
         </section>
 
         ${compareBoxes(q, f.chosen)}
+        <button type="button" class="btn btn--ghost btn--wide" data-action="show-question">${icon('eye', 20)}הצגת השאלה שוב</button>
         ${stepsFull(q)}
         ${f.timeout ? '' : whyWrongCard(q, f.chosen)}
 
@@ -1523,6 +1543,22 @@
     });
   }
 
+  // After a wrong answer: look at the question again (code + options), without answering again.
+  function openQuestionAgain() {
+    const f = run && run.feedback;
+    if (!f) return;
+    const q = f.q;
+    openSheet({
+      title: `${run.mode === 'review' ? 'ניקוי דגימות' : 'ניסוי'} ${pad2(run.index + 1)}`,
+      wide: true,
+      body: `<p class="sheet-text">מה יהיה הפלט?</p>
+        ${q.context ? `<p class="qcontext">${fmt(q.context)}</p>` : ''}
+        ${codeBlock(q.code)}
+        ${staticOptions(q, f.chosen)}
+        <div class="sheet-actions"><button type="button" class="btn btn--primary btn--grow" data-action="sheet-close">חזרה להסבר</button></div>`
+    });
+  }
+
   function openExplain(index) {
     const r = run && run.results[index];
     if (!r) return;
@@ -1766,6 +1802,7 @@
     hint: () => openHint(),
     submit: () => submitAnswer(false),
     next: () => nextAfterFeedback(),
+    'show-question': () => openQuestionAgain(),
     'exam-prev': () => examMove(-1),
     'exam-next': () => examMove(1),
     'exam-submit': () => askSubmitExam(),

@@ -20,7 +20,8 @@ Progress is saved in each student's own browser (nothing is sent anywhere).
 
 - **Lab stations** (one per topic) open one after the other. Each run starts with 3 samples (lives).
 - A wrong answer, or running out of time, costs a sample and shows a step-by-step explanation of what R did,
-  plus why that specific wrong answer is tempting.
+  plus why that specific wrong answer is tempting. **"הצגת השאלה שוב"** shows the code and the 4 options again,
+  read-only (your answer and the right one are marked, nothing can be changed).
 - Questions the students got wrong go to **"דגימות מזוהמות"** (review mode, no lives and no timer) until they answer them right.
 - **"מכינים את התרופה"** is a timed mock exam with random questions from all stations and no feedback until the end,
   like the real exam.
