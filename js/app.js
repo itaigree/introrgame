@@ -1767,7 +1767,7 @@
           <div class="hero-fail-body">
             <span class="hazard-icon">${icon(f.timeout ? 'flask' : 'virus', 28)}</span>
             <div class="hero-titles">
-              <span class="hero-label hero-label--hazard">${f.timeout ? 'הזמן נגמר' : 'אוי, הדגימה זוהמה!'}</span>
+              <span class="hero-label hero-label--hazard">${f.timeout ? 'הזמן נגמר' : 'אוי, הדגימה הזדהמה!'}</span>
               <h1 class="hero-title">${f.timeout ? 'הדגימה התקלקלה' : 'הניסוי נכשל'}</h1>
               ${chips ? `<span class="hchips">${chips}</span>` : ''}
             </div>
