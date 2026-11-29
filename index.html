@@ -25,5 +25,24 @@
   <script src="js/config.js"></script>
   <script src="js/questions.js"></script>
   <script src="js/app.js"></script>
+  <script>
+    /*
+     * Visit count: Cloudflare Web Analytics (README, "Visit count"). No cookies, nothing stored on the device.
+     * The token is public by design. It belongs to the Cloudflare site for itaigree.github.io, so the counter
+     * loads only there and only on https: local runs, tests and copies of the game on other sites aren't counted.
+     * Empty token = counter off. "spa": false: one page view per page load (the game's pushState only guards
+     * the back button, it never changes the address).
+     */
+    (function () {
+      var token = '4864148512d8457ba7273e41117cb49d';
+      var host = 'itaigree.github.io';
+      if (!token || location.protocol !== 'https:' || location.hostname !== host) return;
+      var script = document.createElement('script');
+      script.defer = true;
+      script.src = 'https://static.cloudflareinsights.com/beacon.min.js';
+      script.dataset.cfBeacon = JSON.stringify({ token: token, spa: false });
+      document.head.appendChild(script);
+    }());
+  </script>
 </body>
 </html>
