@@ -270,16 +270,46 @@
     s.examBest = Number.isFinite(saved.examBest) ? clamp(Math.round(saved.examBest), 0, 100) : null;
     s.victoryShown = saved.victoryShown === true;
     s.sound = saved.sound !== false;
+
+    // The question bank may have changed since the last visit. A cleared station had an answer to each of its
+    // questions, so one with a question never answered has new ones: it opens again. Same for the victory screen.
+    STATIONS.forEach((st) => {
+      if (STATION_QS[st.id].some((q) => !s.attempts[q.id])) delete s.stationsCleared[st.id];
+    });
+    if (QUESTIONS.some((q) => !s.mastered[q.id])) s.victoryShown = false;
     return s;
   }
 
+  let saveFailed = false;
   function save() {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      saveFailed = false;
     } catch (e) {
       // Storage unavailable (private mode, blocked): keep playing without saving.
+      saveFailed = true;
     }
   }
+
+  // Another tab with the game may have saved progress. Take it in, or this tab's next save would erase it.
+  function syncState() {
+    if (saveFailed) return; // what is stored is older than what this tab has
+    try {
+      if (!localStorage.getItem(STORAGE_KEY)) return;
+    } catch (e) {
+      return;
+    }
+    const before = JSON.stringify(state);
+    state = loadState();
+    touchToday();
+    if (JSON.stringify(state) === before || screen !== 'home' || sheet) return;
+    const y = window.scrollY;
+    renderHome(false);
+    window.scrollTo(0, y);
+  }
+  window.addEventListener('storage', (e) => { if (e.key === STORAGE_KEY) syncState(); });
+  // A tab that was frozen in the background may have missed the event.
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) syncState(); });
 
   // Count today as a played day and start a new "today" counter for the cases.
   function touchToday() {
@@ -437,8 +467,13 @@
   let screen = '';
   let run = null; // the active station run / review / exam
 
+  // A double tap must not also press what the first tap brought up under the finger (the main button is always in the
+  // same place), so clicks right after a screen or a sheet changes are ignored. See the click handler.
+  let changedAt = -1000;
+
   function show(name, html, focus) {
     if (sheet) closeSheet();
+    changedAt = performance.now();
     toastEl.classList.remove('is-on');
     document.querySelectorAll('.confetti').forEach((c) => c.remove());
     screen = name;
@@ -1197,7 +1232,8 @@
   function finishRun() {
     run.ended = true;
     if (run.mode === 'review') return renderReviewSummary();
-    if (run.lives > 0) {
+    // A short station can end with samples left and nothing right, and that isn't completing it.
+    if (run.lives > 0 && run.results.some((r) => r.right)) {
       state.stationsCleared[run.station.id] = true;
       save();
       renderStationSummary();
@@ -1249,6 +1285,7 @@
   function renderRunFailed() {
     const right = run.results.filter((r) => r.right).length;
     const wrong = run.results.length - right;
+    const title = run.lives > 0 ? 'עוד אין תשובה נכונה' : 'כל הדגימות התקלקלו';
     show('summary', `<div class="screen screen--summary">
         ${topbar(run.station.name, 'סיכום התחנה', 'close', 'חזרה לתחנות', '')}
         <section class="hero hero--fail">
@@ -1257,7 +1294,7 @@
             <span class="hazard-icon">${icon('flask', 28)}</span>
             <div class="hero-titles">
               <span class="hero-label hero-label--hazard">${esc(run.station.name)}</span>
-              <h1 class="hero-title">כל הדגימות התקלקלו</h1>
+              <h1 class="hero-title">${title}</h1>
               <span class="hero-sub">התחנה עוד לא הושלמה. קראו את ההסברים ונסו שוב.</span>
             </div>
           </div>
@@ -1272,7 +1309,7 @@
           <button type="button" class="btn btn--primary btn--grow" data-action="station" data-id="${esc(run.station.id)}">${icon('loop', 20, 2.4)}נסו שוב את התחנה</button>
         </div>
       </div>`);
-    announce('כל הדגימות התקלקלו. נסו שוב את התחנה.');
+    announce(`${title}. נסו שוב את התחנה.`);
   }
 
   function renderReviewSummary() {
@@ -1443,6 +1480,7 @@
   function openSheet(opts) {
     const returnFocus = sheet ? sheet.returnFocus : document.activeElement;
     if (sheet) closeSheet(true);
+    changedAt = performance.now();
     const el = document.createElement('div');
     el.className = 'sheet-backdrop';
     el.innerHTML = `<div class="sheet${opts.wide ? ' sheet--wide' : ''}" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
@@ -1467,6 +1505,7 @@
     if (!sheet) return;
     const s = sheet;
     sheet = null;
+    changedAt = performance.now();
     s.el.remove();
     app.inert = false;
     if (s.onClose) s.onClose();
@@ -1569,6 +1608,7 @@
   function askReset() {
     const area = document.getElementById('reset-area');
     if (!area) return;
+    changedAt = performance.now(); // the confirm button lands under the finger too
     area.classList.add('is-confirming');
     area.innerHTML = `<p class="setting-warn">${icon('warning', 18)}בטוח? כל ההתקדמות תימחק, ואי אפשר לבטל.</p>
       <div class="sheet-actions">
@@ -1787,10 +1827,16 @@
     'reset-confirm': () => resetProgress()
   };
 
+  let lastAction = '';
   document.addEventListener('click', (e) => {
     const el = e.target.closest('[data-action]');
     if (!el || el.disabled) return;
-    const action = ACTIONS[el.dataset.action];
+    const name = el.dataset.action;
+    // The second tap of a double tap (see show). Tapping quickly through the exam's questions still works.
+    const turning = (name === 'exam-next' || name === 'exam-prev') && name === lastAction;
+    if (performance.now() - changedAt < 400 && !turning) return;
+    lastAction = name;
+    const action = ACTIONS[name];
     if (action) action(el, e);
   });
 

@@ -47,7 +47,8 @@ block the counter too, so the real number of visits is a bit higher.
 
 ## How the game works
 
-- **Lab stations** (one per topic) open one after the other. Each run starts with 3 samples (lives).
+- **Lab stations** (one per topic) open one after the other. Each run starts with 3 samples (lives). A station is
+  completed when the run ends with samples left and at least one right answer. It opens again if questions are added to it.
 - A wrong answer, or running out of time, costs a sample and shows a step-by-step explanation of what R did,
   plus why that specific wrong answer is tempting.
 - Questions the students got wrong go to **"דגימות מזוהמות"** (review mode, no lives and no timer) until they answer them right.
