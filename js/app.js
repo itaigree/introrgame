@@ -299,7 +299,8 @@
       Object.keys(saved.mastered).forEach((id) => { if (saved.mastered[id] === true) s.mastered[id] = true; });
     }
     if (Array.isArray(saved.mistakes)) {
-      s.mistakes = saved.mistakes.filter((id, i, all) => Q_BY_ID.has(id) && all.indexOf(id) === i);
+      // Ids this tab doesn't know stay in the save (openMistakes() leaves them out): a newer tab may know them.
+      s.mistakes = saved.mistakes.filter((id, i, all) => typeof id === 'string' && all.indexOf(id) === i);
     }
     if (isObj(saved.attempts)) {
       Object.keys(saved.attempts).forEach((id) => {
@@ -530,10 +531,15 @@
     const playable = playableStations();
     return playable.length > 0 && playable.every((s) => state.stationsCleared[s.id]);
   };
+  // The mistakes that wait for a review, as questions.
+  const openMistakes = () => state.mistakes.map((id) => Q_BY_ID.get(id)).filter(Boolean);
   const unseenCount = () => QUESTIONS.filter((q) => !state.attempts[q.id]).length;
 
   // How many questions one run of this station draws.
   const runSize = (qs) => [1, 2, 3].reduce((n, level) => n + Math.min(CFG.perRun[level], qs.filter((q) => q.level === level).length), 0);
+
+  // The samples a run starts with, for the help text: a run with fewer questions gets one per question.
+  const samplesPerRun = () => Math.min(CFG.livesPerRun, Math.max(0, ...playableStations().map((s) => runSize(stationQuestions(s.id)))) || CFG.livesPerRun);
 
   // The cure: every station is an equal share, full once the station is cleared in this round. Before that,
   // each right answer in this round adds a little, but never the whole share: clearing the station does.
@@ -612,6 +618,7 @@
       a.right++;
       state.mastered[q.id] = true;
       state.roundRight[q.id] = true;
+      state.mistakes = state.mistakes.filter((id) => id !== q.id); // fixed, wherever it was answered
       if (countStreak) {
         state.streak++;
         state.bestStreak = Math.max(state.bestStreak, state.streak);
@@ -624,11 +631,6 @@
     const cases = changeCases(right ? -amount : amount);
     save();
     return { cureBefore, cureAfter: curePct(), cases };
-  }
-
-  function removeMistake(id) {
-    state.mistakes = state.mistakes.filter((m) => m !== id);
-    save();
   }
 
   /* ================================================================
@@ -808,17 +810,24 @@
    * Timer (pausable, based on real elapsed time)
    * ================================================================ */
 
-  function createTimer(seconds, onTick, onEnd) {
+  // `throughSleep`: also count the time a phone was asleep. performance.now() may stop meanwhile, Date.now() doesn't.
+  function createTimer(seconds, onTick, onEnd, throughSleep) {
     let remaining = seconds * 1000;
     let last = 0;
+    let lastWall = 0;
     let loop = 0;
     let finished = false;
     const holds = new Set();
 
+    function elapsed() {
+      const ran = performance.now() - last;
+      const wall = Date.now() - lastWall;
+      last += ran;
+      lastWall += wall;
+      return throughSleep ? Math.max(ran, wall) : ran;
+    }
     function tick() {
-      const now = performance.now();
-      remaining -= now - last;
-      last = now;
+      remaining -= elapsed();
       if (remaining <= 0) {
         remaining = 0;
         finished = true;
@@ -833,11 +842,12 @@
     function startLoop() {
       if (loop || finished || holds.size) return;
       last = performance.now();
+      lastWall = Date.now();
       loop = window.setInterval(tick, 250);
     }
     function stopLoop() {
       if (!loop) return;
-      remaining = Math.max(1, remaining - (performance.now() - last));
+      remaining = Math.max(1, remaining - elapsed());
       window.clearInterval(loop);
       loop = 0;
     }
@@ -1199,9 +1209,11 @@
   }
 
   // "Your answer" vs "right answer" boxes (stacked when an answer is a sentence or long).
-  function compareBoxes(q, chosen) {
+  // `timeout`: the time ran out, maybe with an option marked but not handed in.
+  function compareBoxes(q, chosen, timeout) {
     const right = q.options[q.answer];
-    const mine = chosen == null ? '<span class="cmp-none">לא נבחרה תשובה</span>' : cmpValue(q, chosen, true);
+    const none = timeout ? 'לא הוגשה תשובה בזמן' : 'לא נבחרה תשובה';
+    const mine = chosen == null ? `<span class="cmp-none">${none}</span>` : cmpValue(q, chosen, true);
     const wide = [right, chosen == null ? '' : q.options[chosen]].some((o) => isTextOption(o) || o.length > 22);
     return `<div class="compare${wide ? ' compare--stack' : ''}">
         <div class="cmp cmp--wrong">
@@ -1361,7 +1373,7 @@
       return `<button type="button" class="btn btn--primary btn--big" data-action="station" data-id="${esc(STATIONS[current].id)}">ממשיכים ב${esc(STATIONS[current].name)}${icon('arrowFwd', 20, 2.4)}</button>`;
     }
     if (!examUnlocked()) return '';
-    if (state.examBest != null && state.mistakes.length) {
+    if (state.examBest != null && openMistakes().length) {
       return `<button type="button" class="btn btn--primary btn--big" data-action="review">ניקוי דגימות${icon('arrowFwd', 20, 2.4)}</button>`;
     }
     return `<button type="button" class="btn btn--primary btn--big" data-action="exam">למבחן הדמה${icon('arrowFwd', 20, 2.4)}</button>`;
@@ -1401,6 +1413,13 @@
   function newRound() {
     if (run && run.timer) run.timer.stop();
     run = null;
+    pullSaved();
+    if (!allCleared()) { // another tab already started one (or reset the progress): don't drop what was done in it
+      if (sheet) closeSheet(true);
+      renderHome();
+      toast(state.round > 1 ? `סבב ${state.round} כבר התחיל` : 'ההתקדמות אופסה בחלון אחר');
+      return;
+    }
     state.round += 1;
     state.stationsCleared = {};
     state.roundRight = {};
@@ -1425,7 +1444,7 @@
     const current = currentStationIndex();
     const playable = playableStations();
     const cleared = playable.filter((s) => state.stationsCleared[s.id]).length;
-    const mistakes = state.mistakes.length;
+    const mistakes = openMistakes().length;
     const meta = `${state.round > 1 ? `סבב ${state.round} · ` : ''}${cleared} מתוך ${playable.length} הושלמו`;
 
     const deltaHtml = delta === 0 ? '' : delta > 0
@@ -1659,7 +1678,7 @@
   }
 
   function startReview() {
-    const qs = state.mistakes.map((id) => Q_BY_ID.get(id)).filter(Boolean);
+    const qs = openMistakes();
     if (!qs.length) return;
     run = { mode: 'review', questions: qs, index: 0, results: [] };
     showQuestion();
@@ -1780,7 +1799,6 @@
     const right = chosen === q.answer;
     const rec = recordAnswer(q, right, true);
     if (run.mode === 'station' && !right) run.lives--;
-    if (run.mode === 'review' && right) removeMistake(q.id);
     run.results.push({ q, chosen, right, timeout: !!timeout, hint: run.hintUsed });
     if (run.mode === 'station') saveStationRun();
     run.feedback = Object.assign({ q, chosen, right, timeout: !!timeout, hint: run.hintUsed }, rec);
@@ -1907,7 +1925,7 @@
           </div>
         </section>
 
-        ${compareBoxes(q, f.chosen)}
+        ${compareBoxes(q, f.chosen, f.timeout)}
         <button type="button" class="btn btn--ghost btn--wide" data-action="show-question">${icon('eye', 20)}הצגת השאלה שוב</button>
         ${bugCard(q, false)}
         ${stepsFull(q)}
@@ -2025,7 +2043,7 @@
 
   function renderReviewSummary() {
     const cleaned = run.results.filter((r) => r.right).length;
-    const left = state.mistakes.length;
+    const left = openMistakes().length;
     show('summary', `<div class="screen screen--summary">
         ${topbar('ניקוי דגימות', 'סיכום', 'close', 'חזרה למעבדה', '')}
         <section class="hero hero--success">
@@ -2056,7 +2074,7 @@
     const qs = examQuestions();
     run = { mode: 'exam', questions: qs, index: 0, answers: qs.map(() => null), results: [], timer: null };
     // The exam clock is on unless the student turned "מבחן הדמה על זמן" off.
-    if (state.examTimed) run.timer = createTimer(qs.length * CFG.examSecondsPerQuestion, updateStrip, () => submitExam(true));
+    if (state.examTimed) run.timer = createTimer(qs.length * CFG.examSecondsPerQuestion, updateStrip, () => submitExam(true), true);
     renderExamQuestion();
     if (run.timer) run.timer.start();
   }
@@ -2349,7 +2367,7 @@
       body: `${typeof RAW.story === 'string' && RAW.story ? `<p class="about-story">${fmt(RAW.story)}</p>` : ''}
         <ul class="bullets" role="list">
           <li>כל ניסוי במעבדה הוא שאלה בסגנון המבחן: קוד R קצר, ואתם בוחרים מה יהיה הפלט.</li>
-          <li>תשובה נכונה מקדמת את התרופה ומאטה את ההתפשטות. טעות עולה בדגימה, ובכל תחנה יש ${CFG.livesPerRun} דגימות.</li>
+          <li>תשובה נכונה מקדמת את התרופה ומאטה את ההתפשטות. טעות עולה בדגימה, ובכל תחנה יש ${samplesPerRun()} דגימות.</li>
           <li>בכל ניסוי כתוב מה רוצים לדעת. אבל R עושה בדיוק את מה שכתוב בקוד, לא את מה שהתכוונו: לפעמים מסתתר בקוד באג, והפלט הוא לא מה שרצו. שימו לב!</li>
           <li>אחרי כל תשובה יש הסבר צעד אחר צעד, ואפשר לנסות את הקוד ב-R.</li>
           <li>ההתקדמות בכל תחנה נשמרת: אפשר לצאת ולהמשיך מאותו ניסוי, ולחזור אחורה לניסויים שכבר עניתם עליהם. כשהתחנה נגמרת רואים מה עשיתם, ו"שאלות חדשות" מתחיל אותה שוב.</li>
@@ -2529,6 +2547,23 @@
     el.innerHTML = html;
   }
 
+  // R runs one piece of code at a time, so a loop that never ends would block every later run. Rejects with
+  // R_STOPPED once the code has run for R_SECONDS or its sheet was closed; `done()` calls it off.
+  const R_SECONDS = 10;
+  const R_STOPPED = new Error('stopped');
+  function stopWatch(box) {
+    let check = 0;
+    const started = performance.now();
+    const stopped = new Promise((resolve, reject) => {
+      check = window.setInterval(() => {
+        if (box.isConnected && performance.now() - started < R_SECONDS * 1000) return;
+        window.clearInterval(check);
+        reject(R_STOPPED);
+      }, 250);
+    });
+    return { stopped, done: () => window.clearInterval(check) };
+  }
+
   const focusLost = () => !document.activeElement || document.activeElement === document.body;
 
   // R's status and output appear under the code and buttons: on a short screen (landscape, 320px)
@@ -2566,20 +2601,40 @@
       return;
     }
 
+    if (!box.isConnected) return; // the sheet was closed while R loaded
+    setRStatus('<span class="spinner" aria-hidden="true"></span>מריצים את הקוד…', 'loading', box);
     let lines = [];
     let shelter = null;
+    let stopped = false;
+    const watch = stopWatch(box);
     try {
-      shelter = await new webR.Shelter();
-      const res = await shelter.captureR(code, { withAutoprint: true, captureStreams: true, captureConditions: false });
+      const running = (async () => {
+        shelter = await new webR.Shelter();
+        return shelter.captureR(code, { withAutoprint: true, captureStreams: true, captureConditions: false });
+      })();
+      const res = await Promise.race([running, watch.stopped]);
       lines = res.output.filter((o) => o.type === 'stdout' || o.type === 'stderr');
     } catch (err) {
+      stopped = err === R_STOPPED;
       lines = [{ type: 'stderr', data: `Error: ${err && err.message ? err.message : err}` }];
     } finally {
-      if (shelter) shelter.purge();
+      watch.done();
+      if (stopped) {
+        webR.close(); // the only way to stop the code; the next run loads a new R
+        webRPromise = null;
+      } else if (shelter) {
+        shelter.purge();
+      }
     }
     if (!box.isConnected) return; // the sheet was closed meanwhile
     btn.disabled = false;
     if (focusLost()) btn.focus({ preventScroll: true });
+    if (stopped) {
+      out.hidden = true;
+      setRStatus(`${icon('warning', 18)}<span>הקוד רץ יותר מ-${R_SECONDS} שניות, אז עצרנו אותו. אולי יש בו לולאה שלא נגמרת?</span>`, 'error', box);
+      reveal(box.querySelector('#r-status'));
+      return;
+    }
     setRStatus('', '', box);
     out.hidden = false;
     out.innerHTML = lines.length
