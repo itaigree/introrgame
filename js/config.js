@@ -10,7 +10,7 @@ window.GAME_CONFIG = {
   // true: a station opens only after the one before it is cleared (and the mock exam after all of them).
   lockStations: false,
 
-  // Samples (lives) per station run.
+  // Samples (lives) per station run. A run with fewer questions than this starts with one sample per question.
   livesPerRun: 3,
 
   // How many questions of each level (1 = easy, 2 = medium, 3 = hard) one station run draws.

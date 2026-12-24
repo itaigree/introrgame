@@ -56,10 +56,13 @@ block the counter too, so the real number of visits is a bit higher.
 - **Lab stations** (one per week) are all open: students practise whatever they want, in any order. Each run draws
   9 of the station's questions (3 easy, 3 medium, 3 hard), questions the student has never seen first, so playing a
   station again brings new questions. A run starts with 3 samples (lives).
-- **A run is saved after every answer:** leaving and coming back continues from the next question, and the arrow
-  buttons go back to the questions already answered (read-only: the code, the answer given, the explanation). When
-  the run is over (all 9 answered, or no samples left) the station opens its summary ("מה עשיתם בתחנה", each row
-  opens the question) and **"שאלות חדשות"** starts a new run. A new round drops the saved runs.
+- **A run is saved from its first question and after every answer:** leaving and coming back continues from the next
+  question, and the arrow buttons go back to the questions already answered (read-only: the code, the answer given,
+  the explanation). When the run is over (all 9 answered, or no samples left) the station opens its summary
+  ("מה עשיתם בתחנה", each row opens the question) and **"שאלות חדשות"** starts a new run. A new round drops the
+  saved runs.
+- **Two open tabs share one run:** a tab that was left behind (the other one answered, started a new round or reset
+  the progress) continues from what is saved, and doesn't write its older copy over it.
 - **What the story wants:** under the story, every question says what the people in it want to find out
   ("רוצים לדעת כמה ..."). Usually the code does exactly that, so the story shows what R is for. In 36 of the 203
   questions the code has a **hidden bug** and does something else (for example `week1 + week2 / 2` for an average).
@@ -91,6 +94,11 @@ block the counter too, so the real number of visits is a bit higher.
 3. Check that every answer matches what R really prints (see the next section). Fix everything it reports
    before you publish: the game quietly leaves out a question whose `id`, `station`, `level`, `code`, `options`
    or `answer` is broken.
+
+Removing a question or changing its `id` is safe while students are playing: in a run that was already started, a
+question they hadn't reached yet is replaced by another one from the same station (as long as the station still has
+spare questions at the levels a run draws). After adding a station, students who
+already saw the victory screen see it again once they complete the new station.
 
 Stations (and whether they open one after the other), lives, how many questions a run draws, time mode and the
 mock exam (size, clock) are set in `js/config.js`. A station with no questions is shown as

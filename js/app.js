@@ -257,7 +257,8 @@
       roundRight: {}, // ids answered right in this round (the cure % counts them)
       briefed: {}, // stations whose story opening was shown in this round
       // The station run in progress (or just finished) per station, so a station continues where it was left.
-      // { round, qids: [the run's questions in order], answers: { id: { chosen, timeout, hint } }, lives }
+      // { round, started: when it was drawn (tells runs apart), qids: [the run's questions in order],
+      //   answers: { id: { chosen, timeout, hint } }, lives }
       stationRuns: {},
       cases: CFG.startCases,
       casesToday: { date: todayKey(), delta: 0 },
@@ -320,7 +321,7 @@
     }
     if (isObj(saved.stationRuns)) {
       Object.keys(saved.stationRuns).forEach((sid) => {
-        const clean = cleanStationRun(sid, saved.stationRuns[sid], s.round);
+        const clean = cleanStationRun(saved.stationRuns[sid], s.round);
         if (clean) s.stationRuns[sid] = clean;
       });
     }
@@ -342,11 +343,12 @@
     return s;
   }
 
-  // A saved station run, checked against the current question bank: questions that are gone are dropped,
-  // and a run from an older round is dropped (a new round starts every station over).
-  function cleanStationRun(sid, r, round) {
-    if (!STATIONS.some((st) => st.id === sid) || !isObj(r) || r.round !== round || !Array.isArray(r.qids)) return null;
-    const qids = r.qids.filter((id, i, all) => typeof id === 'string' && Q_BY_ID.has(id) && Q_BY_ID.get(id).station === sid && all.indexOf(id) === i);
+  // A saved station run. A run from an older round is dropped (a new round starts every station over). A station or
+  // questions this tab doesn't know are kept: a tab from before an update must not delete what a newer one saved.
+  // restoreStationRun() replaces questions that are gone.
+  function cleanStationRun(r, round) {
+    if (!isObj(r) || r.round !== round || !Array.isArray(r.qids)) return null;
+    const qids = r.qids.filter((id, i, all) => typeof id === 'string' && all.indexOf(id) === i);
     if (!qids.length) return null;
     const answers = {};
     if (isObj(r.answers)) {
@@ -357,7 +359,13 @@
         answers[id] = { chosen, timeout: a.timeout === true, hint: a.hint === true };
       });
     }
-    return { round, qids, answers, lives: clamp(count(r.lives, CFG.livesPerRun), 0, CFG.livesPerRun) };
+    return {
+      round,
+      started: count(r.started, 0), // 0: saved before runs were stamped
+      qids,
+      answers,
+      lives: clamp(count(r.lives, CFG.livesPerRun), 0, CFG.livesPerRun)
+    };
   }
 
   /*
@@ -368,6 +376,31 @@
   let synced = null; // { raw, state }: the save as this tab last read or wrote it
 
   const sameRoundAs = (a, round) => (a && a.round === round ? a : null);
+
+  // One station's run as two tabs have it. The same run: the answers of both (what is already saved wins when
+  // both answered a question). Two different runs: theirs, unless I changed mine since the last sync (`base`) and
+  // it isn't the older one. A tab still running the version from before `started` saves its runs with 0.
+  function mergeRuns(base, mine, theirs) {
+    const progress = (r) => (r ? JSON.stringify([r.qids, r.answers, r.lives]) : '');
+    const changed = progress(mine) !== progress(base);
+    if (!mine || !theirs) return changed ? mine : theirs;
+    const sameQuestions = JSON.stringify(mine.qids) === JSON.stringify(theirs.qids);
+    const same = mine.started && theirs.started ? mine.started === theirs.started : sameQuestions;
+    if (!same) return changed && mine.started >= theirs.started ? mine : theirs;
+    const qids = changed ? mine.qids : theirs.qids; // they differ when one tab replaced questions that are gone
+    const answers = {};
+    qids.forEach((id) => {
+      const a = theirs.answers[id] || mine.answers[id];
+      if (a) answers[id] = a;
+    });
+    return {
+      round: theirs.round,
+      started: Math.max(mine.started, theirs.started),
+      qids,
+      answers,
+      lives: Math.min(mine.lives, theirs.lives) // samples only go down during a run
+    };
+  }
 
   function mergeStates(base, mine, theirs) {
     // A reset (or a save from before resets were stamped) starts a new epoch: the newer epoch wins whole.
@@ -407,13 +440,11 @@
       m.stationsCleared = union(mine.stationsCleared, theirs.stationsCleared);
       m.roundRight = union(mine.roundRight, theirs.roundRight);
       m.briefed = union(mine.briefed, theirs.briefed);
-      // A station's saved run: mine if I changed it (or started over) since the last sync, else theirs.
       keys(mine.stationRuns, theirs.stationRuns).forEach((sid) => {
-        const changed = JSON.stringify(mine.stationRuns[sid]) !== JSON.stringify(baseR ? baseR.stationRuns[sid] : undefined);
-        const r = changed ? mine.stationRuns[sid] : theirs.stationRuns[sid];
+        const r = mergeRuns(baseR ? baseR.stationRuns[sid] : undefined, mine.stationRuns[sid], theirs.stationRuns[sid]);
         if (r) m.stationRuns[sid] = r;
       });
-      m.victoryShown = mine.victoryShown || theirs.victoryShown;
+      m.victoryShown = baseR ? pick('victoryShown') : mine.victoryShown || theirs.victoryShown;
       // Cases go up and down: theirs plus my change since the last sync (or since this round started).
       m.cases = Math.max(0, theirs.cases + mine.cases - (baseR ? baseR.cases : CFG.startCases));
       if (mine.casesToday.date === theirs.casesToday.date) {
@@ -474,7 +505,8 @@
   touchToday();
   save();
 
-  // Another tab saved: merge it in, and refresh the home screen (other screens read the state when they render).
+  // Another tab saved: merge it in, and refresh the home screen or a station question that is no longer the
+  // open one (other screens read the state when they render).
   window.addEventListener('storage', (e) => {
     if (e.key !== STORAGE_KEY || e.newValue == null) return; // a removal is followed by the new save
     if (!pullSaved()) return;
@@ -484,6 +516,7 @@
       renderHome(false);
       window.scrollTo(0, y);
     }
+    if (screen === 'question') catchUp(document.hasFocus());
   });
 
   /* ================================================================
@@ -824,6 +857,14 @@
     if (document.hidden) run.timer.hold('hidden');
     else run.timer.release('hidden');
   });
+
+  // Back in this tab: another one may have played this station meanwhile (see catchUp).
+  const backInTab = () => {
+    if (screen !== 'question' || document.hidden || catchUp(true)) return;
+    if (run && run.expired) submitAnswer(true); // the clock ran out while the student was in another window
+  };
+  document.addEventListener('visibilitychange', backInTab);
+  window.addEventListener('focus', backInTab);
 
   /* ================================================================
    * Shared building blocks
@@ -1454,24 +1495,24 @@
    * Station run and review mode
    * ================================================================ */
 
-  // `fresh`: start a new run with new questions instead of continuing the saved one.
+  // `fresh`: when the saved run is over, start a new one with new questions instead of opening its summary.
   function startStation(id, skipBriefing, fresh) {
     const st = STATIONS.find((s) => s.id === id);
     const qs = st ? stationQuestions(id) : [];
     if (!qs.length) return;
+    pullSaved(); // continue what another tab saved
     if (st.intro && !state.briefed[id] && !skipBriefing) {
       renderBriefing(st);
       return;
     }
     // The saved run continues; a finished one opens its summary ("מה עשיתם" + new questions).
-    const saved = fresh ? null : state.stationRuns[id];
-    if (!saved && state.stationRuns[id]) {
-      delete state.stationRuns[id];
-      save();
+    const saved = state.stationRuns[id];
+    run = saved ? restoreStationRun(st, qs, saved) : null;
+    if (!run || (fresh && isRunOver())) {
+      run = newStationRun(st, qs, saved);
+      delete state.stationRuns[id]; // replaced, not merged
     }
-    run = saved
-      ? restoreStationRun(st, saved)
-      : { mode: 'station', station: st, questions: runQuestions(qs), index: 0, lives: CFG.livesPerRun, results: [] };
+    saveStationRun();
     if (isRunOver()) {
       finishRun(false);
       return;
@@ -1480,29 +1521,107 @@
     if (run.index > 0) toast(`ממשיכים מניסוי ${run.index + 1}`);
   }
 
-  function restoreStationRun(st, saved) {
-    const questions = saved.qids.map((qid) => Q_BY_ID.get(qid));
-    const results = [];
-    for (const q of questions) {
-      const a = saved.answers[q.id];
-      if (!a) break;
-      results.push({ q, chosen: a.chosen, right: a.chosen === q.answer, timeout: a.timeout, hint: a.hint });
-    }
-    return { mode: 'station', station: st, questions, index: results.length, lives: saved.lives, results };
+  // A run remembers the round and the reset it belongs to, so it is never saved into a later one.
+  function stationRun(st, started, questions, results, livesLeft) {
+    return { mode: 'station', station: st, epoch: state.epoch, round: state.round, started, questions, results, lost: {}, index: results.length, lives: livesLeft };
   }
 
-  // Saved after every answer. The station counts as cleared as soon as its last question is answered
-  // (with samples left), even if the summary is never opened.
+  // A run shorter than CFG.livesPerRun gets one sample per question, so answering everything wrong never clears a station.
+  function newStationRun(st, qs, previous) {
+    const questions = runQuestions(qs);
+    const started = Math.max(Date.now(), previous ? previous.started + 1 : 0); // later than the run it replaces, whatever the clock says
+    return stationRun(st, started, questions, [], Math.min(CFG.livesPerRun, questions.length || CFG.livesPerRun));
+  }
+
+  // The saved run on the current question bank, or null when a new one should start. An answered question that is
+  // gone from the bank still counts as done. One that wasn't answered yet is replaced (as long as its level has
+  // spare questions), so a changed bank doesn't end the run early.
+  function restoreStationRun(st, qs, saved) {
+    const here = (id) => Q_BY_ID.has(id) && Q_BY_ID.get(id).station === st.id;
+    const answered = saved.qids.filter((id) => saved.answers[id]);
+    const open = saved.qids.filter((id) => !saved.answers[id]);
+    const lost = answered.filter((id) => !here(id));
+    const results = answered.filter(here).map((id) => {
+      const q = Q_BY_ID.get(id);
+      const a = saved.answers[id];
+      return { q, chosen: a.chosen, right: a.chosen === q.answer, timeout: a.timeout, hint: a.hint };
+    });
+    let left = open.filter(here).map((id) => Q_BY_ID.get(id));
+    const gone = open.length - left.length;
+    if (gone) left = left.concat(replacements(qs, results.map((r) => r.q).concat(left), gone)).sort((a, b) => a.level - b.level);
+    const questions = results.map((r) => r.q).concat(left);
+    let livesLeft = saved.lives;
+    if (!answered.length) {
+      // Only opened so far: the current settings apply.
+      if (questions.length !== runSize(qs)) return null;
+      livesLeft = Math.min(CFG.livesPerRun, questions.length);
+    } else if (!results.length && (!livesLeft || !left.length)) {
+      return null; // over, and none of its questions are left to show
+    } else if (left.length && !results.some((r) => r.right) && !lost.some((id) => state.roundRight[id])) {
+      livesLeft = Math.min(livesLeft, left.length); // the rule of newStationRun, for a run that got shorter
+    }
+    const restored = stationRun(st, saved.started, questions, results, livesLeft);
+    lost.forEach((id) => { restored.lost[id] = saved.answers[id]; }); // stays in the save, so it counts on the next visit too
+    return restored;
+  }
+
+  // Up to `n` questions for a run that lost some, at the levels it is short of. A run goes from easy to hard and
+  // the lost ones weren't reached yet, so the hardest level comes first.
+  function replacements(qs, kept, n) {
+    const pool = runQuestions(qs.filter((q) => !kept.includes(q)));
+    return [3, 2, 1].flatMap((level) => pool
+      .filter((q) => q.level === level)
+      .slice(0, Math.max(0, CFG.perRun[level] - kept.filter((q) => q.level === level).length)))
+      .slice(0, n);
+  }
+
+  // Saved from its first question and after every answer. The station counts as cleared as soon as its last
+  // question is answered (with samples left), even if the summary is never opened.
   function saveStationRun() {
-    const answers = {};
+    if (run.epoch !== state.epoch || run.round !== state.round) return; // reset, or a new round, in another tab
+    const sid = run.station.id;
+    const answers = Object.assign({}, run.lost);
     run.results.forEach((r) => { answers[r.q.id] = { chosen: r.chosen, timeout: r.timeout, hint: r.hint }; });
-    state.stationRuns[run.station.id] = { round: state.round, qids: run.questions.map((q) => q.id), answers, lives: run.lives };
-    if (isRunOver() && run.lives > 0 && !state.stationsCleared[run.station.id]) {
+    const qids = Object.keys(run.lost).concat(run.questions.map((q) => q.id));
+    const mine = { round: run.round, started: run.started, qids, answers, lives: run.lives };
+    state.stationRuns[sid] = mergeRuns(state.stationRuns[sid], mine, state.stationRuns[sid]);
+    if (isRunOver() && run.lives > 0 && !state.stationsCleared[sid]) {
       // Which stations were locked before this clear, so the summary can say whether one just opened.
       run.lockedBefore = STATIONS.map((s, i) => stationStatus(i) === 'locked');
-      state.stationsCleared[run.station.id] = true;
+      state.stationsCleared[sid] = true;
+      state.victoryShown = false; // a station added after the victory earns it again
     }
     save();
+  }
+
+  /*
+   * The same station can be open in two tabs. Before this tab uses its run it reads what the other one saved, and
+   * when the run is no longer where this tab left it (more answers, a newer run, a new round, a reset) it continues
+   * from the saved one. Returns true when it did, so the caller drops what it was about to do with the old run.
+   * No saved run at all isn't newer progress: the next answer saves this one again.
+   * `attended`: the student is in this tab. If not, only the clock stops (a new question would start a new one)
+   * and backInTab() does the rest.
+   */
+  function catchUp(attended) {
+    if (!run || run.mode !== 'station') return false;
+    pullSaved();
+    const saved = state.stationRuns[run.station.id];
+    const wasReset = run.epoch !== state.epoch;
+    const newerRound = run.round !== state.round;
+    if (!wasReset && !newerRound && (!saved || (saved.started === run.started &&
+      Object.keys(saved.answers).length === Object.keys(run.lost).length + run.results.length))) return false;
+    if (run.timer) run.timer.stop();
+    if (!attended) return true;
+    if (wasReset || newerRound) {
+      renderHome();
+      toast(wasReset ? 'ההתקדמות אופסה בחלון אחר' : `סבב ${state.round} התחיל בחלון אחר`);
+      return true;
+    }
+    startStation(run.station.id, true);
+    if (screen === 'question') {
+      toast(run.index ? `התקדמתם בחלון אחר. ממשיכים מניסוי ${run.index + 1}` : 'התחלתם שאלות חדשות בחלון אחר');
+    }
+    return true;
   }
 
   // Station run progress bar: answered questions are purple (right) or red (wrong).
@@ -1546,12 +1665,17 @@
     showQuestion();
   }
 
+  // The samples of this station run: what is left out of what it started with.
+  function runLives(dark) {
+    return lives(run.lives, Math.max(run.lives, Math.min(CFG.livesPerRun, run.questions.length)), dark);
+  }
+
   function runHeader(closeIcon, closeLabel) {
     const total = run.questions.length;
     if (run.mode === 'review') {
       return topbar('ניקוי דגימות', `${run.index + 1} מתוך ${total}`, closeIcon, closeLabel, '');
     }
-    return topbar(run.station.name, `ניסוי ${run.index + 1} מתוך ${total}`, closeIcon, closeLabel, lives(run.lives, CFG.livesPerRun));
+    return topbar(run.station.name, `ניסוי ${run.index + 1} מתוך ${total}`, closeIcon, closeLabel, runLives());
   }
 
   function showQuestion() {
@@ -1563,6 +1687,7 @@
       run.selected = null;
       run.hintUsed = false;
       run.warned = false;
+      run.expired = false;
       if (run.timer) run.timer.stop();
       run.timer = null;
     }
@@ -1611,7 +1736,7 @@
       ? '<button type="button" class="btn btn--primary btn--grow" data-action="station-summary">לסיכום התחנה</button>'
       : `<button type="button" class="btn btn--primary btn--grow" data-action="resume">חזרה לניסוי ${run.index + 1}${icon('arrowFwd', 20, 2.4)}</button>`;
     show('past', `<div class="screen screen--past">
-        ${topbar(run.station.name, `ניסוי ${i + 1} מתוך ${run.questions.length}`, 'close', 'חזרה לתחנות', lives(run.lives, CFG.livesPerRun))}
+        ${topbar(run.station.name, `ניסוי ${i + 1} מתוך ${run.questions.length}`, 'close', 'חזרה לתחנות', runLives())}
         ${stationSegments(i)}
         ${questionCard(q, `יומן מעבדה · ניסוי ${pad2(i + 1)}`, levelChip(q.level) + verdict)}
         ${staticOptions(q, r.chosen)}
@@ -1639,8 +1764,16 @@
 
   function submitAnswer(timeout) {
     if (!run || screen !== 'question' || run.mode === 'exam') return;
+    const attended = !timeout || document.hasFocus();
+    if (run.expired) timeout = true;
     const chosen = timeout ? null : run.selected;
     if (chosen == null && !timeout) return;
+    if (catchUp(attended)) return; // already answered in another tab
+    if (!attended) {
+      // The student may be on this very question in another window: backInTab() counts the timeout if not.
+      run.expired = true;
+      return;
+    }
     if (run.timer) run.timer.stop();
     if (sheet) closeSheet();
     const q = run.questions[run.index];
@@ -1789,6 +1922,7 @@
 
   function nextAfterFeedback() {
     if (!run) return goHome();
+    if (catchUp(true)) return;
     if (isRunOver()) return finishRun(true);
     run.index++;
     showQuestion();
@@ -1799,10 +1933,6 @@
     run.ended = true;
     if (run.mode === 'review') return renderReviewSummary();
     if (run.lives > 0) {
-      if (!state.stationsCleared[run.station.id]) {
-        state.stationsCleared[run.station.id] = true;
-        save();
-      }
       renderStationSummary();
       if (celebrate) {
         play('success');
@@ -1848,7 +1978,7 @@
           </div>
           <div class="hero-stats">
             <div><span class="hs-num" dir="ltr">${right}/${run.results.length}</span><span class="hs-label">תשובות נכונות</span></div>
-            <div>${lives(run.lives, CFG.livesPerRun, true)}<span class="hs-label">${samplesLeftText(run.lives)}</span></div>
+            <div>${runLives(true)}<span class="hs-label">${samplesLeftText(run.lives)}</span></div>
           </div>
           ${run.station.done ? `<p class="hero-story">${fmt(run.station.done)}</p>` : ''}
           ${caption}
@@ -2509,7 +2639,7 @@
     'station-new': (el) => startStation(el.dataset.id, false, true),
     'station-summary': () => { if (run && run.mode === 'station' && isRunOver()) finishRun(false); },
     past: (el) => showPast(Number(el.dataset.index)),
-    resume: () => { if (run && run.mode === 'station' && !isRunOver()) showQuestion(); },
+    resume: () => { if (run && run.mode === 'station' && !catchUp(true) && !isRunOver()) showQuestion(); },
     'show-question': () => openQuestionAgain(),
     'briefing-go': (el) => {
       state.briefed[el.dataset.id] = true;
