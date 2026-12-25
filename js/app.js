@@ -257,8 +257,8 @@
       roundRight: {}, // ids answered right in this round (the cure % counts them)
       briefed: {}, // stations whose story opening was shown in this round
       // The station run in progress (or just finished) per station, so a station continues where it was left.
-      // { round, started: when it was drawn (tells runs apart), qids: [the run's questions in order],
-      //   answers: { id: { chosen, timeout, hint } }, lives }
+      // { round, started: when it was drawn (tells runs apart), played: when it was last opened or answered,
+      //   qids: [the run's questions in order], answers: { id: { chosen, timeout, hint } }, lives }
       stationRuns: {},
       cases: CFG.startCases,
       casesToday: { date: todayKey(), delta: 0 },
@@ -266,6 +266,10 @@
       streak: 0,
       bestStreak: 0,
       examBest: null,
+      // The mock exam that was started and not handed in yet, so a reload or a closed page doesn't lose it, or null.
+      // { started: tells exams apart, endsAt: when its time is up (0 = no clock), qids, answers: { id: option }, at: the question's id }
+      exam: null,
+      examClosed: 0, // `started` of the last exam that was handed in or left: an older copy of it never comes back
       victoryShown: false,
       sound: true,
       timeMode: CFG.timeModeDefault, // "מצב זמן": a countdown on every station question
@@ -336,6 +340,8 @@
     s.streak = count(saved.streak, 0);
     s.bestStreak = Math.max(count(saved.bestStreak, 0), s.streak);
     s.examBest = Number.isFinite(saved.examBest) ? clamp(Math.round(saved.examBest), 0, 100) : null;
+    s.examClosed = count(saved.examClosed, 0);
+    s.exam = cleanExam(saved.exam, s.examClosed);
     s.victoryShown = saved.victoryShown === true;
     s.sound = saved.sound !== false;
     if (typeof saved.timeMode === 'boolean') s.timeMode = saved.timeMode;
@@ -360,13 +366,31 @@
         answers[id] = { chosen, timeout: a.timeout === true, hint: a.hint === true };
       });
     }
+    const started = count(r.started, 0); // 0: saved before runs were stamped
     return {
       round,
-      started: count(r.started, 0), // 0: saved before runs were stamped
+      started,
+      played: Math.max(started, count(r.played, 0)), // a save from before `played`: when it was drawn is the best guess
       qids,
       answers,
       lives: clamp(count(r.lives, CFG.livesPerRun), 0, CFG.livesPerRun)
     };
+  }
+
+  // The saved open exam. As in a station run, questions this tab doesn't know are kept: examInProgress() leaves them out.
+  function cleanExam(e, closed) {
+    if (!isObj(e) || !Array.isArray(e.qids)) return null;
+    const started = count(e.started, 0);
+    const qids = e.qids.filter((id, i, all) => typeof id === 'string' && all.indexOf(id) === i);
+    if (started <= closed || !qids.length) return null;
+    const answers = {};
+    if (isObj(e.answers)) {
+      qids.forEach((id) => {
+        const a = e.answers[id];
+        if (Number.isInteger(a) && a >= 0 && a <= 3) answers[id] = a;
+      });
+    }
+    return { started, endsAt: count(e.endsAt, 0), qids, answers, at: qids.includes(e.at) ? e.at : qids[0] };
   }
 
   /*
@@ -397,10 +421,26 @@
     return {
       round: theirs.round,
       started: Math.max(mine.started, theirs.started),
+      played: Math.max(mine.played, theirs.played),
       qids,
       answers,
       lives: Math.min(mine.lives, theirs.lives) // samples only go down during a run
     };
+  }
+
+  // The open mock exam as two tabs have it: an exam that was closed in either is gone, and of two different ones the
+  // newer stays. The same exam: an answer (and the place) is mine if I changed it since the last sync, else theirs.
+  function mergeExams(base, mine, theirs, closed) {
+    const [a, b] = [mine, theirs].map((e) => (e && e.started > closed ? e : null));
+    if (!a || !b) return a || b;
+    if (a.started !== b.started) return a.started > b.started ? a : b;
+    const was = base && base.started === a.started ? base : { answers: {} };
+    const answers = {};
+    b.qids.forEach((id) => {
+      const chosen = a.answers[id] !== was.answers[id] ? a.answers[id] : b.answers[id];
+      if (chosen != null) answers[id] = chosen;
+    });
+    return { started: b.started, endsAt: b.endsAt, qids: b.qids, answers, at: a.at !== was.at ? a.at : b.at };
   }
 
   function mergeStates(base, mine, theirs) {
@@ -459,6 +499,8 @@
     m.streak = pick('streak');
     m.bestStreak = Math.max(mine.bestStreak, theirs.bestStreak, m.streak);
     m.examBest = mine.examBest == null ? theirs.examBest : theirs.examBest == null ? mine.examBest : Math.max(mine.examBest, theirs.examBest);
+    m.examClosed = Math.max(mine.examClosed, theirs.examClosed);
+    m.exam = mergeExams(base && base.exam, mine.exam, theirs.exam, m.examClosed);
     m.sound = pick('sound');
     m.timeMode = pick('timeMode');
     m.examTimed = pick('examTimed');
@@ -510,13 +552,12 @@
   // open one (other screens read the state when they render).
   window.addEventListener('storage', (e) => {
     if (e.key !== STORAGE_KEY || e.newValue == null) return; // a removal is followed by the new save
-    if (!pullSaved()) return;
+    const changed = pullSaved();
+    // A tab from before exams were saved writes its save without them: put the open one back.
+    if (state.exam && synced && !synced.state.exam) save();
+    if (!changed) return;
     touchToday();
-    if (screen === 'home' && !sheet) {
-      const y = window.scrollY;
-      renderHome(false);
-      window.scrollTo(0, y);
-    }
+    if (screen === 'home' && !sheet) redrawHome();
     if (screen === 'question') catchUp(document.hasFocus());
   });
 
@@ -578,16 +619,51 @@
     return null;
   }
 
+  const hasAnswers = (saved) => !!saved && Object.keys(saved.answers).length > 0;
+
+  // The station's run when it was left in the middle (questions answered, more to go), as it will open. Else null.
+  function runInProgress(st) {
+    const saved = state.stationRuns[st.id];
+    const left = hasAnswers(saved) ? restoreStationRun(st, stationQuestions(st.id), saved) : null;
+    return left && !isRunOver(left) ? left : null;
+  }
+
+  // Where the student is: the run left in the middle that was played last, else the first station still to do.
   function currentStationIndex() {
-    return STATIONS.findIndex((s, i) => stationStatus(i) === 'open');
+    let current = -1;
+    STATIONS.forEach((st, i) => {
+      if (['open', 'cleared'].includes(stationStatus(i)) && runInProgress(st) &&
+        (current < 0 || state.stationRuns[st.id].played > state.stationRuns[STATIONS[current].id].played)) current = i;
+    });
+    return current >= 0 ? current : STATIONS.findIndex((s, i) => stationStatus(i) === 'open');
   }
 
   function examUnlocked() {
     if (!QUESTIONS.length) return false;
-    return !CFG.lockStations || state.round > 1 || allCleared();
+    return !CFG.lockStations || state.round > 1 || allCleared() || !!examInProgress();
   }
 
   const examSize = () => Math.min(CFG.examMax, QUESTIONS.length);
+
+  // Seconds left on the saved exam's clock, which also ran while the page was closed. No clock: Infinity.
+  const examLeft = (saved) => (saved.endsAt
+    ? clamp((saved.endsAt - Date.now()) / 1000, 0, saved.qids.length * CFG.examSecondsPerQuestion)
+    : Infinity);
+
+  const examAnswers = (saved, questions) => questions.map((q) => (saved.answers[q.id] == null ? null : saved.answers[q.id]));
+
+  // The open mock exam as it will continue, without questions that are gone from the bank. null when there is none, and
+  // when its time ran out before anything was answered: there is nothing to hand in.
+  function examInProgress() {
+    const saved = state.exam;
+    if (!saved) return null;
+    const here = (id) => Q_BY_ID.has(id);
+    const questions = saved.qids.filter(here).map((id) => Q_BY_ID.get(id));
+    const answers = examAnswers(saved, questions);
+    if (!questions.length || (!examLeft(saved) && answers.every((a) => a == null))) return null;
+    const before = saved.qids.slice(0, saved.qids.indexOf(saved.at)).filter(here).length;
+    return { mode: 'exam', started: saved.started, epoch: state.epoch, questions, answers, index: Math.min(before, questions.length - 1), results: [], timer: null };
+  }
 
   /* ================================================================
    * Recording answers
@@ -610,7 +686,8 @@
     return real;
   }
 
-  function recordAnswer(q, right, countStreak) {
+  // Counts one answer. The caller saves.
+  function countAnswer(q, right, countStreak) {
     const cureBefore = curePct();
     const amount = amountIn(right ? CFG.casesPerRight : CFG.casesPerWrong);
     const a = state.attempts[q.id] || (state.attempts[q.id] = { right: 0, wrong: 0 });
@@ -629,8 +706,13 @@
       if (!state.mistakes.includes(q.id)) state.mistakes.push(q.id);
     }
     const cases = changeCases(right ? -amount : amount);
-    save();
     return { cureBefore, cureAfter: curePct(), cases };
+  }
+
+  function recordAnswer(q, right, countStreak) {
+    const rec = countAnswer(q, right, countStreak);
+    save();
+    return rec;
   }
 
   /* ================================================================
@@ -871,7 +953,10 @@
   // Back in this tab: another one may have played this station meanwhile (see catchUp).
   const backInTab = () => {
     if (screen !== 'question' || document.hidden || catchUp(true)) return;
-    if (run && run.expired) submitAnswer(true); // the clock ran out while the student was in another window
+    if (run && run.expired) { // the clock ran out while the student was in another window
+      if (run.mode === 'exam') submitExam(true);
+      else submitAnswer(true);
+    }
   };
   document.addEventListener('visibilitychange', backInTab);
   window.addEventListener('focus', backInTab);
@@ -919,8 +1004,11 @@
   }
   const codeRows = (code) => code.split('\n').map((line) => ({ text: line, html: highlight(line) }));
 
+  // --cols: the longest line, so the code is as large as fits without wrapping it (see .code in styles.css).
   function codeBlock(code) {
-    return `<pre class="code" dir="ltr" tabindex="0" aria-label="קוד R"><code>${lineBlocks(codeRows(code))}</code></pre>`;
+    const lines = code.split('\n');
+    const cols = Math.max(1, ...lines.map((l) => l.length));
+    return `<pre class="code${lines.length > 5 ? ' code--tall' : ''}" dir="ltr" tabindex="0" aria-label="קוד R" style="--cols:${cols}"><code>${lineBlocks(codeRows(code))}</code></pre>`;
   }
 
   // The start of the code's last top-level statement (a block like `if (...) {` gets " …").
@@ -1092,39 +1180,26 @@
     return `<div class="segments${total > 20 ? ' segments--dense' : ''}" aria-hidden="true" style="grid-template-columns: repeat(${total}, minmax(0, 1fr))">${html}</div>`;
   }
 
-  function timerStrip(text, label) {
+  // The clock of a station question: one thin row, so the answers fit on the screen under it.
+  function timerStrip(label) {
     return `<div class="strip" id="strip">
-        <span class="strip-icon">${icon('flask', 24)}</span>
-        <div class="strip-mid">
-          <span class="strip-text" id="strip-text">${esc(text)}</span>
-          <span class="bar"><span class="bar-fill" id="timer-bar"></span></span>
-        </div>
-        <div class="strip-time">
-          <span class="strip-label">${esc(label)}</span>
-          <span class="strip-clock" id="timer-clock" dir="ltr" role="timer">0:00</span>
-        </div>
+        <span class="strip-label">${esc(label)}</span>
+        <span class="bar"><span class="bar-fill" id="timer-bar"></span></span>
+        <span class="strip-clock" id="timer-clock" dir="ltr" role="timer">0:00</span>
       </div>`;
   }
 
-  // The exam without time mode: a calm strip with how many questions are answered, no clock.
-  function progressStrip(answered, total) {
-    return `<div class="strip strip--calm" id="strip">
-        <span class="strip-icon">${icon('flask', 24)}</span>
-        <div class="strip-mid">
-          <span class="strip-text" id="strip-text">עניתם על ${answered} מתוך ${total}</span>
-          <span class="bar"><span class="bar-fill" id="answered-bar" style="width:${(100 * answered) / total}%"></span></span>
-        </div>
-      </div>`;
-  }
+  // The exam's clock sits in the top bar and takes no row of its own.
+  const EXAM_CLOCK = '<span class="exam-clock" id="strip"><span class="sr-only">זמן למבחן</span><span class="strip-clock" id="timer-clock" dir="ltr" role="timer">0:00</span></span>';
 
   function updateStrip(secondsLeft) {
     if (!run || !run.timer) return;
     const bar = document.getElementById('timer-bar');
     const clockEl = document.getElementById('timer-clock');
     const strip = document.getElementById('strip');
-    if (!bar || !clockEl) return;
+    if (!strip || !clockEl) return;
     const urgentAt = run.mode === 'exam' ? 60 : 10;
-    bar.style.width = `${clamp((100 * secondsLeft) / run.timer.total, 0, 100)}%`;
+    if (bar) bar.style.width = `${clamp((100 * secondsLeft) / run.timer.total, 0, 100)}%`;
     clockEl.textContent = clock(secondsLeft);
     strip.classList.toggle('is-urgent', secondsLeft <= urgentAt);
     if (secondsLeft <= urgentAt && secondsLeft > 0 && !run.warned) {
@@ -1161,13 +1236,12 @@
     }).join('')}</ul>`;
   }
 
-  function questionCard(q, logLabel, chips) {
+  function questionCard(q, chips) {
     return `<section class="card qcard">
         <div class="qcard-head">
-          <span class="qcard-log">${esc(logLabel)}</span>
+          <h1 class="qtitle${q.prompt.length > 20 ? ' qtitle--long' : ''}">${fmt(q.prompt)}</h1>
           <span class="qcard-chips">${chips}</span>
         </div>
-        <h1 class="qtitle${q.prompt.length > 20 ? ' qtitle--long' : ''}">${fmt(q.prompt)}</h1>
         ${storyLines(q)}
         ${codeBlock(q.code)}
       </section>`;
@@ -1190,10 +1264,11 @@
       </section>`;
   }
 
-  function topbar(kicker, title, closeIcon, closeLabel, end) {
+  // `clockHtml`: a clock instead of the kicker.
+  function topbar(kicker, title, closeIcon, closeLabel, end, clockHtml) {
     return `<header class="topbar">
         <button type="button" class="icon-btn" data-action="exit" aria-label="${esc(closeLabel)}">${icon(closeIcon, 20, 2.4)}</button>
-        <div class="topbar-title"><span class="kicker">${esc(kicker)}</span><span class="topbar-main">${esc(title)}</span></div>
+        <div class="topbar-title">${clockHtml || `<span class="kicker">${esc(kicker)}</span>`}<span class="topbar-main">${esc(title)}</span></div>
         <div class="topbar-end">${end || ''}</div>
       </header>`;
   }
@@ -1320,7 +1395,9 @@
     const qs = stationQuestions(st.id);
     const done = masteredIn(qs);
     const topic = `${esc(st.topic)}${st.topicCode ? ` · <code dir="ltr">${esc(st.topicCode)}</code>` : ''}`;
-    const text = `<span class="st-text"><span class="st-name">${esc(st.name)}</span><span class="st-topic">${topic}</span></span>`;
+    const left = status === 'open' || status === 'cleared' ? runInProgress(st) : null;
+    const text = `<span class="st-text"><span class="st-name">${esc(st.name)}</span><span class="st-topic">${topic}</span>${
+      left ? `<span class="st-run">באמצע: ניסוי ${left.index + 1} מתוך ${left.questions.length}</span>` : ''}</span>`;
 
     if (status === 'empty') {
       return `<li><div class="station is-empty" aria-disabled="true">
@@ -1346,15 +1423,23 @@
       </button></li>`;
   }
 
-  function examSub(n) {
+  // `exam`: the open one, which goes on as it started whatever the setting says now.
+  function examSub(n, exam) {
     if (!n) return 'מבחן דמה · בקרוב';
-    return `מבחן דמה · ${n} שאלות${state.examTimed ? ' · על זמן' : ''}`;
+    return `מבחן דמה · ${n} שאלות${(exam ? state.exam.endsAt : state.examTimed) ? ' · על זמן' : ''}`;
+  }
+
+  // The open exam's line in its row: where it stopped. Its clock is on the big button, which is always on the screen.
+  function examRunLine(exam) {
+    if (!exam) return '';
+    const text = examLeft(state.exam) ? `באמצע: שאלה ${exam.index + 1} מתוך ${exam.questions.length}` : 'הזמן נגמר';
+    return `<span class="st-run">${text}</span>`;
   }
 
   function examRow() {
     const unlocked = examUnlocked();
-    const n = examSize();
-    const sub = examSub(n);
+    const exam = examInProgress();
+    const sub = examSub(exam ? exam.questions.length : examSize(), exam);
     const end = unlocked
       ? (state.examBest != null
         ? `<span class="st-end"><span class="st-best" dir="ltr"><span class="sr-only">השיא שלכם </span>${state.examBest}%</span>${icon('chevronFwd', 18, 2.4)}</span>`
@@ -1362,15 +1447,29 @@
       : `<span class="st-end">${icon('lock', 18)}<span class="sr-only">נעול</span></span>`;
     return `<li><button type="button" class="station station--exam${unlocked ? '' : ' is-locked'}" ${unlocked ? 'data-action="exam"' : 'aria-disabled="true" data-action="locked" data-message="סיימו קודם את כל התחנות"'}>
         <span class="st-icon">${icon('flask', 20, 2.2)}</span>
-        <span class="st-text"><span class="st-name">מכינים את התרופה</span><span class="st-topic">${sub}</span></span>
+        <span class="st-text"><span class="st-name">מכינים את התרופה</span><span class="st-topic">${sub}</span>${examRunLine(exam)}</span>
         ${end}
       </button></li>`;
   }
 
   function homeCta() {
+    // An open exam comes first: its clock is running.
+    const exam = examInProgress();
+    if (exam) {
+      const left = examLeft(state.exam);
+      const label = left ? `ממשיכים במבחן הדמה, שאלה ${exam.index + 1}` : 'לתוצאות המבחן';
+      // (See tickExamClock.)
+      const time = left && left < Infinity ? `<span class="btn-sub">נשארו <bdi dir="ltr" id="exam-left">${clock(left)}</bdi></span>` : '';
+      return `<button type="button" class="btn btn--primary btn--big" data-action="exam"><span class="btn-text">${label}${time}</span>${icon('arrowFwd', 20, 2.4)}</button>`;
+    }
     const current = currentStationIndex();
     if (current >= 0) {
-      return `<button type="button" class="btn btn--primary btn--big" data-action="station" data-id="${esc(STATIONS[current].id)}">ממשיכים ב${esc(STATIONS[current].name)}${icon('arrowFwd', 20, 2.4)}</button>`;
+      const st = STATIONS[current];
+      const left = runInProgress(st);
+      // A run that ended without clearing the station opens its summary, so nothing starts or continues there.
+      const label = left ? `ממשיכים ב${st.name}, ניסוי ${left.index + 1}`
+        : hasAnswers(state.stationRuns[st.id]) ? `חוזרים ל${st.name}` : `מתחילים ב${st.name}`;
+      return `<button type="button" class="btn btn--primary btn--big" data-action="station" data-id="${esc(st.id)}">${esc(label)}${icon('arrowFwd', 20, 2.4)}</button>`;
     }
     if (!examUnlocked()) return '';
     if (state.examBest != null && openMistakes().length) {
@@ -1441,7 +1540,7 @@
     const day = Math.max(1, state.daysPlayed.length);
     const delta = state.casesToday.date === todayKey() ? state.casesToday.delta : 0;
     const scale = clamp(CFG.startCases ? state.cases / CFG.startCases : 1, 0.6, 1.3);
-    const current = currentStationIndex();
+    const current = examInProgress() ? -1 : currentStationIndex(); // the row the big button leads to
     const playable = playableStations();
     const cleared = playable.filter((s) => state.stationsCleared[s.id]).length;
     const mistakes = openMistakes().length;
@@ -1508,6 +1607,36 @@
 
         ${cta ? `<div class="actions">${cta}</div>` : ''}
       </div>`, focus);
+    window.clearInterval(homeClock);
+    if (document.getElementById('exam-left')) homeClock = window.setInterval(tickExamClock, 1000);
+  }
+
+  // Draws the home screen again in place: the scroll and the focused button stay where they were.
+  function redrawHome() {
+    const y = window.scrollY;
+    const inBar = (b) => !!b.closest('.actions');
+    const was = app.contains(document.activeElement) && document.activeElement.dataset.action ? document.activeElement : null;
+    renderHome(false);
+    window.scrollTo(0, y);
+    if (!was) return;
+    // The big button stays the big button, also when it now leads somewhere else.
+    const same = [...app.querySelectorAll('[data-action]')].find((b) => inBar(b) === inBar(was) &&
+      (inBar(was) || ['action', 'id', 'message'].every((k) => b.dataset[k] === was.dataset[k])));
+    if (same) same.focus({ preventScroll: true });
+  }
+
+  // The clock of an open exam keeps running on the home screen. When it runs out, the big button leads to the result:
+  // the exam isn't handed in from here, because the student may be in it in another window.
+  let homeClock = 0;
+  function tickExamClock() {
+    const el = document.getElementById('exam-left');
+    const left = el && state.exam ? examLeft(state.exam) : 0;
+    if (left) el.textContent = clock(left);
+    else if (!el) window.clearInterval(homeClock);
+    else if (!sheet) {
+      redrawHome();
+      announce('הזמן של מבחן הדמה נגמר.');
+    }
   }
 
   /* ================================================================
@@ -1602,7 +1731,9 @@
     const answers = Object.assign({}, run.lost);
     run.results.forEach((r) => { answers[r.q.id] = { chosen: r.chosen, timeout: r.timeout, hint: r.hint }; });
     const qids = Object.keys(run.lost).concat(run.questions.map((q) => q.id));
-    const mine = { round: run.round, started: run.started, qids, answers, lives: run.lives };
+    // Later than every other run, whatever the clock says: the home button continues the run played last.
+    const played = Math.max(Date.now(), ...Object.keys(state.stationRuns).map((id) => state.stationRuns[id].played + 1));
+    const mine = { round: run.round, started: run.started, played, qids, answers, lives: run.lives };
     state.stationRuns[sid] = mergeRuns(state.stationRuns[sid], mine, state.stationRuns[sid]);
     if (isRunOver() && run.lives > 0 && !state.stationsCleared[sid]) {
       // Which stations were locked before this clear, so the summary can say whether one just opened.
@@ -1622,6 +1753,7 @@
    * and backInTab() does the rest.
    */
   function catchUp(attended) {
+    if (run && run.mode === 'exam') return catchUpExam(attended);
     if (!run || run.mode !== 'station') return false;
     pullSaved();
     const saved = state.stationRuns[run.station.id];
@@ -1640,6 +1772,25 @@
     if (screen === 'question') {
       toast(run.index ? `התקדמתם בחלון אחר. ממשיכים מניסוי ${run.index + 1}` : 'התחלתם שאלות חדשות בחלון אחר');
     }
+    return true;
+  }
+
+  // The mock exam: while it is still the open one, this tab takes over what the other one answered in it. Once it was
+  // handed in or left there (or the progress was reset), it is over here too, so it is never counted twice.
+  function catchUpExam(attended) {
+    if (run.ended) return false;
+    pullSaved();
+    const saved = state.exam;
+    const wasReset = run.epoch !== state.epoch;
+    if (!wasReset && saved && saved.started === run.started) {
+      run.answers = examAnswers(saved, run.questions);
+      if (screen === 'question') showExamAnswers();
+      return false;
+    }
+    if (run.timer) run.timer.stop();
+    if (!attended) return true;
+    renderHome();
+    toast(wasReset ? 'ההתקדמות אופסה בחלון אחר' : 'המבחן הזה כבר נסגר בחלון אחר');
     return true;
   }
 
@@ -1677,8 +1828,9 @@
       .slice(0, CFG.perRun[level]));
   }
 
-  function startReview() {
-    const qs = openMistakes();
+  // `list`: only these questions (the mistakes of one exam). Without it, everything that waits for a review.
+  function startReview(list) {
+    const qs = list || openMistakes();
     if (!qs.length) return;
     run = { mode: 'review', questions: qs, index: 0, results: [] };
     showQuestion();
@@ -1712,14 +1864,13 @@
     }
     const useTimer = run.mode === 'station' && state.timeMode;
     const chips = levelChip(q.level) + (state.streak >= 2 ? `<span class="chip chip--streak">${BOLT}${state.streak} ברצף</span>` : '');
-    const logLabel = run.mode === 'review' ? `ניקוי דגימות · ${pad2(run.index + 1)}` : `יומן מעבדה · ניסוי ${pad2(run.index + 1)}`;
     const closeLabel = run.mode === 'review' ? 'חזרה למעבדה' : 'יציאה מהתחנה';
 
     show('question', `<div class="screen screen--question">
         ${runHeader('chevronBack', closeLabel)}
         ${run.mode === 'station' ? stationSegments(run.index) : segments(run.questions.length, run.index, (i) => i < run.index)}
-        ${useTimer ? timerStrip('הניסוי מחכה לתשובה שלכם', 'הדגימה מתקלקלת') : ''}
-        ${questionCard(q, logLabel, chips)}
+        ${useTimer ? timerStrip('הדגימה מתקלקלת') : ''}
+        ${questionCard(q, chips)}
         ${optionsList(q, run.selected)}
         <div class="actions actions--row">
           ${run.mode === 'station' && run.index > 0 ? `<button type="button" class="btn btn--ghost btn--icon" data-action="past" data-index="${run.index - 1}" aria-label="לניסוי הקודם">${icon('arrowBack', 20, 2.4)}</button>` : ''}
@@ -1757,7 +1908,7 @@
     show('past', `<div class="screen screen--past">
         ${topbar(run.station.name, `ניסוי ${i + 1} מתוך ${run.questions.length}`, 'close', 'חזרה לתחנות', runLives())}
         ${stationSegments(i)}
-        ${questionCard(q, `יומן מעבדה · ניסוי ${pad2(i + 1)}`, levelChip(q.level) + verdict)}
+        ${questionCard(q, levelChip(q.level) + verdict)}
         ${staticOptions(q, r.chosen)}
         ${bugCard(q, r.right)}
         ${stepsFull(q)}
@@ -1772,13 +1923,23 @@
 
   function pickOption(index) {
     if (!run || screen !== 'question') return;
-    if (run.mode === 'exam') run.answers[run.index] = index;
-    else run.selected = index;
-    app.querySelectorAll('.option').forEach((b) => b.setAttribute('aria-pressed', String(Number(b.dataset.index) === index)));
+    if (run.mode === 'exam') {
+      if (examOver()) return;
+      run.answers[run.index] = index;
+      state.exam.answers[run.questions[run.index].id] = index;
+      save();
+      showExamAnswers();
+    } else {
+      run.selected = index;
+      markOption(index);
+    }
     const submit = app.querySelector('[data-action="submit"]');
     if (submit) submit.disabled = false;
-    if (run.mode === 'exam') updateExamProgress();
     play('select');
+  }
+
+  function markOption(index) {
+    app.querySelectorAll('.option').forEach((b) => b.setAttribute('aria-pressed', String(Number(b.dataset.index) === index)));
   }
 
   function submitAnswer(timeout) {
@@ -1822,8 +1983,8 @@
     return `נשארו ${n} דגימות`;
   }
 
-  function isRunOver() {
-    return run.results.length >= run.questions.length || (run.mode === 'station' && run.lives <= 0);
+  function isRunOver(r = run) {
+    return r.results.length >= r.questions.length || (r.mode === 'station' && r.lives <= 0);
   }
 
   function nextButton() {
@@ -1851,12 +2012,12 @@
     const caption = !output
       ? `<p class="hero-caption">התשובה הנכונה: <span class="hero-answer">${answerInline(right)}</span></p>`
       : `<p class="hero-caption">${isErrorOutput(output) ? 'ולכן R עוצר עם שגיאה:' : 'ולכן הפלט הוא'} ${consoleChip(output)}</p>`;
+    // The code first: the explanation talks about it.
     const heroVisual = heroIndex >= 0
-      ? `<div class="hero-visual">${stepVisual(q.explanation[heroIndex], true)}</div>${caption}`
+      ? `${codeBlock(q.code)}<div class="hero-visual">${stepVisual(q.explanation[heroIndex], true)}</div>${caption}`
       : `<pre class="rconsole" dir="ltr" aria-label="קונסולת R">${consoleLines(q.code, output)}</pre>${output ? '' : caption}`;
 
     const gained = f.cureAfter - f.cureBefore;
-    const slowed = -f.cases;
     const label = `תשובה נכונה · ${LETTERS[q.answer]}${f.hint ? ' · עם רמז' : ''}`;
     const title = run.mode === 'review' ? 'הדגימה נוקתה!' : 'הניסוי הצליח!';
 
@@ -1870,36 +2031,17 @@
           ${heroVisual}
         </section>
 
-        <div class="tiles">
-          <div class="tile">
-            <span class="tile-label">התרופה מוכנה</span>
-            <span class="tile-row"><span class="tile-num" dir="ltr">${f.cureAfter}%</span>${gained > 0 ? `<span class="gain" dir="ltr">+${gained}</span>` : ''}</span>
-            <span class="cure-bar cure-bar--light" role="progressbar" aria-label="התרופה מוכנה" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${f.cureAfter}"><span style="width:${f.cureBefore}%"></span><span class="is-new" style="width:${Math.max(0, gained)}%"></span></span>
-          </div>
-          <div class="tile">
-            <span class="tile-label">ברצף</span>
-            <span class="tile-row"><span class="streak-bolt">${BOLT}</span><span class="tile-num" dir="ltr">${state.streak}</span></span>
-            <span class="tile-note">השיא שלכם: ${state.bestStreak}</span>
-          </div>
-        </div>
-
-        <div class="slowdown">
-          <svg width="74" height="30" viewBox="0 0 74 30" fill="none" aria-hidden="true" focusable="false"><path d="M72 22 60 14l-10 4-12-10-10 3-10 8-14 6" stroke="#127A3E" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="4" cy="27" r="2.6" fill="#127A3E"/></svg>
-          <span class="slowdown-text">
-            <span class="slowdown-title">ההתפשטות מאטה</span>
-            <span class="slowdown-sub">${slowed > 0 ? `${thousands(slowed)} חולים חדשים פחות, בזכותכם` : 'אין חולים חדשים, בזכותכם'}</span>
-          </span>
-        </div>
-
         ${bugCard(q, true)}
 
         <section class="card why-right" aria-labelledby="why-right-title">
-          <div class="why-right-head">
+          <div class="card-head">
             <h2 class="card-title" id="why-right-title">למה זה נכון?</h2>
             <button type="button" class="link-btn" data-action="try-r">${icon('terminal', 18)}נסו ב-R</button>
           </div>
           <ul class="why-right-list" role="list">${stepsCompact(q, heroIndex)}</ul>
         </section>
+        <p class="gain-line">התרופה <bdi dir="ltr" class="gain-num">${f.cureAfter}%</bdi>${gained > 0 ? ` <bdi dir="ltr">(+${gained})</bdi>` : ''}${
+          state.streak >= 2 ? ` · ${BOLT}${state.streak} ברצף` : ''}</p>
 
         <div class="actions">${nextButton().replace('btn--grow', 'btn--big')}</div>
       </div>`);
@@ -1926,7 +2068,13 @@
         </section>
 
         ${compareBoxes(q, f.chosen, f.timeout)}
-        <button type="button" class="btn btn--ghost btn--wide" data-action="show-question">${icon('eye', 20)}הצגת השאלה שוב</button>
+        <section class="card code-card" aria-labelledby="code-title">
+          <div class="card-head">
+            <h2 class="card-title" id="code-title">הקוד</h2>
+            <button type="button" class="link-btn" data-action="show-question">${icon('eye', 18)}הצגת השאלה שוב</button>
+          </div>
+          ${codeBlock(q.code)}
+        </section>
         ${bugCard(q, false)}
         ${stepsFull(q)}
         ${f.timeout ? '' : whyWrongCard(q, f.chosen)}
@@ -2069,14 +2217,63 @@
    * Mock exam
    * ================================================================ */
 
+  // An exam that was started continues where it was left; else a new one starts. It is saved from its first question,
+  // and after every choice and every step between questions.
   function startExam() {
+    pullSaved();
     if (!examUnlocked()) return;
-    const qs = examQuestions();
-    run = { mode: 'exam', questions: qs, index: 0, answers: qs.map(() => null), results: [], timer: null };
+    const open = examInProgress();
+    if (open) {
+      openExam(open);
+      if (run && !run.ended) toast(`ממשיכים משאלה ${run.index + 1}`);
+      return;
+    }
+    const qids = examQuestions().map((q) => q.id);
+    const started = Math.max(Date.now(), state.examClosed + 1, state.exam ? state.exam.started + 1 : 0); // later than any before it, whatever the clock says
     // The exam clock is on unless the student turned "מבחן הדמה על זמן" off.
-    if (state.examTimed) run.timer = createTimer(qs.length * CFG.examSecondsPerQuestion, updateStrip, () => submitExam(true), true);
+    const endsAt = state.examTimed ? Date.now() + qids.length * CFG.examSecondsPerQuestion * 1000 : 0;
+    state.exam = { started, endsAt, qids, answers: {}, at: qids[0] };
+    save();
+    openExam(examInProgress());
+  }
+
+  // `focus`: see goHome.
+  function openExam(exam, focus) {
+    run = exam;
+    const left = examLeft(state.exam);
+    if (!left) {
+      submitExam(true, focus); // its time ran out meanwhile
+      return;
+    }
+    if (left < Infinity) run.timer = createTimer(left, updateStrip, examTimeUp, true);
     renderExamQuestion();
     if (run.timer) run.timer.start();
+  }
+
+  // The student may be in this very exam in another window: if not, backInTab() hands it in.
+  function examTimeUp() {
+    if (document.hasFocus()) submitExam(true);
+    else run.expired = true;
+  }
+
+  // Before anything is done in the exam: true when its time ran out meanwhile, or another tab closed it.
+  function examOver() {
+    if (!run.expired) return catchUp(true);
+    submitExam(true);
+    return true;
+  }
+
+  // Handed in, or left on purpose. The caller saves.
+  function closeExam() {
+    state.examClosed = run.started;
+    state.exam = null;
+  }
+
+  function leaveExam() {
+    if (catchUp(true)) return;
+    closeExam();
+    save();
+    goHome();
   }
 
   // Like the real exam: questions from every station, in station (lesson) order, easy → hard
@@ -2108,10 +2305,9 @@
     const last = run.index === n - 1;
     const submitSmall = '<button type="button" class="btn btn--small" data-action="exam-submit">הגשה</button>';
     show('question', `<div class="screen screen--question screen--exam">
-        ${topbar('מכינים את התרופה', `שאלה ${run.index + 1} מתוך ${n}`, 'close', 'יציאה מהמבחן', submitSmall)}
-        <div id="exam-segments">${segments(n, run.index, (i) => run.answers[i] != null)}</div>
-        ${run.timer ? timerStrip(`עניתם על ${answeredCount()} מתוך ${n}`, 'זמן למבחן') : progressStrip(answeredCount(), n)}
-        ${questionCard(q, `מבחן דמה · שאלה ${pad2(run.index + 1)}`, levelChip(q.level))}
+        ${topbar('מכינים את התרופה', `שאלה ${run.index + 1} מתוך ${n}`, 'close', 'יציאה מהמבחן', submitSmall, run.timer && EXAM_CLOCK)}
+        <div id="exam-progress">${examProgress()}</div>
+        ${questionCard(q, levelChip(q.level))}
         ${optionsList(q, run.answers[run.index])}
         <div class="actions actions--row">
           <button type="button" class="btn btn--ghost" data-action="exam-prev" ${run.index === 0 ? 'disabled' : ''}>${icon('arrowBack', 20, 2.4)}הקודמת</button>
@@ -2123,24 +2319,29 @@
     if (run.timer) updateStrip(run.timer.left());
   }
 
-  function updateExamProgress() {
+  // One segment per question, purple once it is answered. A screen reader gets the count.
+  function examProgress() {
     const n = run.questions.length;
-    const text = document.getElementById('strip-text');
-    if (text) text.textContent = `עניתם על ${answeredCount()} מתוך ${n}`;
-    const bar = document.getElementById('answered-bar');
-    if (bar) bar.style.width = `${(100 * answeredCount()) / n}%`;
-    const seg = document.getElementById('exam-segments');
-    if (seg) seg.innerHTML = segments(n, run.index, (i) => run.answers[i] != null);
+    return `${segments(n, run.index, (i) => run.answers[i] != null)}<span class="sr-only">עניתם על ${answeredCount()} מתוך ${n}</span>`;
+  }
+
+  // The marked option and the progress, after an answer here or in another tab.
+  function showExamAnswers() {
+    markOption(run.answers[run.index]);
+    document.getElementById('exam-progress').innerHTML = examProgress();
   }
 
   function examMove(step) {
     const target = run.index + step;
-    if (target < 0 || target >= run.questions.length) return;
+    if (target < 0 || target >= run.questions.length || examOver()) return;
     run.index = target;
+    state.exam.at = run.questions[target].id;
+    save();
     renderExamQuestion();
   }
 
   function askSubmitExam() {
+    if (examOver()) return;
     const missing = run.questions.length - answeredCount();
     if (!missing) {
       submitExam(false);
@@ -2156,49 +2357,111 @@
     });
   }
 
-  function submitExam(auto) {
-    if (!run || run.mode !== 'exam' || run.ended) return;
+  function submitExam(auto, focus) {
+    if (!run || run.mode !== 'exam' || run.ended || catchUp(true)) return;
     if (run.timer) run.timer.stop();
     if (sheet) closeSheet();
     run.ended = true;
     run.results = run.questions.map((q, i) => ({ q, chosen: run.answers[i], right: run.answers[i] === q.answer }));
-    run.results.forEach((r) => recordAnswer(r.q, r.right, false));
+    // Closed and counted in one save, so no reload or other tab can count it again.
+    closeExam();
+    run.results.forEach((r) => countAnswer(r.q, r.right, false));
     const right = run.results.filter((r) => r.right).length;
     const score = Math.round((100 * right) / run.results.length);
     const prevBest = state.examBest;
     state.examBest = prevBest == null ? score : Math.max(prevBest, score);
     save();
     run.exam = { right, score, prevBest, auto };
-    renderExamResult();
-    play(score >= 60 ? 'success' : 'fail');
-    if (score >= 60) confetti();
+    renderExamResult(focus);
+    play(score >= GOOD_SCORE ? 'success' : 'fail');
+    if (score >= GOOD_SCORE) confetti();
   }
 
-  function renderExamResult() {
+  // From here up the result is green and celebrated.
+  const GOOD_SCORE = 60;
+
+  // How the exam went in each station: { st, items: [{ r, i }] (i: the question's place in the exam), right }, weakest first.
+  function examByStation() {
+    const items = run.results.map((r, i) => ({ r, i }));
+    const groups = STATIONS.map((st) => {
+      const own = items.filter((x) => x.r.q.station === st.id);
+      return { st, items: own, right: own.filter((x) => x.r.right).length };
+    }).filter((g) => g.items.length);
+    return groups.sort((a, b) => a.right / a.items.length - b.right / b.items.length || b.items.length - a.items.length);
+  }
+
+  function examStationRow(g) {
+    const { st, right } = g;
+    const index = STATIONS.indexOf(st);
+    const locked = stationStatus(index) === 'locked';
+    const action = locked
+      ? `aria-disabled="true" data-action="locked" data-message="${esc(`סיימו קודם את ${previousPlayable(index).name}`)}"`
+      : `data-action="station" data-id="${esc(st.id)}"`;
+    return `<li><button type="button" class="station${locked ? ' is-locked' : ''}" ${action}>
+        <span class="st-icon">${icon(st.icon, 20)}</span>
+        <span class="st-text"><span class="st-name">${esc(st.topic || st.name)}</span>${st.topic ? `<span class="st-topic">תחנה: ${esc(st.name)}</span>` : ''}</span>
+        <span class="st-end">
+          <span class="sr-only">${right} מתוך ${g.items.length} נכונות${locked ? ', נעולה' : ''}</span>
+          <span class="st-count" dir="ltr" aria-hidden="true">${right}/${g.items.length}</span>${icon(locked ? 'lock' : 'chevronFwd', 18, 2.4)}
+        </span>
+      </button></li>`;
+  }
+
+  // The questions of the exam that were answered right (or not), under their topics, in the order of the rows above them.
+  function examList(groups, right) {
+    return groups.map((g) => ({ st: g.st, items: g.items.filter((x) => x.r.right === right) })).filter((g) => g.items.length)
+      .map((g) => `<div class="list-group">
+          <h3 class="list-topic">${esc(g.st.topic || g.st.name)}</h3>
+          <ul class="results" role="list">${g.items.map((x) => resultRow(x.r, x.i, 'explain')).join('')}</ul>
+        </div>`).join('');
+  }
+
+  function renderExamResult(focus) {
     const e = run.exam;
     const total = run.results.length;
-    // A trophy only for a real score: a first exam above 0%, or one that beats the earlier best.
-    const newBest = e.score > 0 && (e.prevBest == null || e.score > e.prevBest);
-    const bestChip = newBest
-      ? `<span class="best-chip is-new">${icon('trophy', 16)}שיא חדש!</span>`
-      : e.prevBest == null
-        ? '' // a first exam at 0%: no record to show
+    const wrong = total - e.right;
+    const groups = examByStation();
+    // A trophy only for beating an earlier score.
+    const chip = e.prevBest == null
+      ? '<span class="best-chip">המבחן הראשון שלכם</span>'
+      : e.score > e.prevBest
+        ? `<span class="best-chip is-new">${icon('trophy', 16)}שיא חדש!</span>`
         : `<span class="best-chip">השיא שלכם: <bdi dir="ltr">${state.examBest}%</bdi></span>`;
+    const mistakes = wrong ? `<section class="card list-card" aria-labelledby="results-title">
+          <h2 class="card-title" id="results-title">${wrong === 1 ? 'הטעות שלכם' : `${wrong} הטעויות שלכם`}</h2>
+          <p class="list-note">${wrong === 1 ? 'היא מחכה' : 'הן מחכות'} לתיקון גם ב"דגימות מזוהמות" במסך הבית.</p>
+          ${examList(groups, false)}
+        </section>` : '';
+    const rights = e.right ? `<details class="card list-card">
+          <summary class="list-more"><span class="card-title">${e.right === 1 ? 'התשובה הנכונה שלכם' : `${e.right} התשובות הנכונות שלכם`}</span>${icon('chevronFwd', 18, 2.4)}</summary>
+          ${examList(groups, true)}
+        </details>` : '';
+    const main = wrong
+      ? `<button type="button" class="btn btn--primary btn--grow" data-action="exam-review">${wrong === 1 ? 'לתיקון הטעות' : `לתיקון ${wrong} הטעויות`}${icon('arrowFwd', 20, 2.4)}</button>`
+      : '<button type="button" class="btn btn--primary btn--grow" data-action="home">חזרה למעבדה</button>';
     show('summary', `<div class="screen screen--summary">
         ${topbar('מכינים את התרופה', 'תוצאות המבחן', 'close', 'חזרה למעבדה', '')}
         <section class="hero hero--exam">
           ${e.auto ? '<span class="hero-label hero-label--hazard">הזמן נגמר, המבחן הוגש</span>' : '<span class="hero-label">המבחן הוגש</span>'}
           <h1 class="sr-only">תוצאות המבחן: ${e.score}%</h1>
-          <span class="score" dir="ltr" aria-hidden="true">${e.score}%</span>
+          <span class="score${e.score >= GOOD_SCORE ? ' is-good' : ''}" dir="ltr" aria-hidden="true">${e.score}%</span>
           <span class="score-sub">${e.right} מתוך ${total} נכונות</span>
-          ${bestChip}
+          ${chip}
         </section>
-        ${resultList(run.results, 'כל השאלות')}
+        <section class="stations" aria-labelledby="topics-title">
+          <div class="section-head">
+            <h2 id="topics-title">${wrong ? 'מה כדאי לתרגל?' : 'התוצאות לפי נושא'}</h2>
+            ${wrong ? '<span class="section-meta">מהחלש לחזק</span>' : ''}
+          </div>
+          <ul class="station-list" role="list">${groups.map(examStationRow).join('')}</ul>
+        </section>
+        ${mistakes}
+        ${rights}
         <div class="actions actions--row">
           <button type="button" class="btn btn--ghost" data-action="exam">מבחן חדש</button>
-          <button type="button" class="btn btn--primary btn--grow" data-action="home">חזרה למעבדה</button>
+          ${main}
         </div>
-      </div>`);
+      </div>`, focus);
     announce(`${e.auto ? 'הזמן נגמר. ' : ''}ציון: ${e.score}%. ${e.right} מתוך ${total} נכונות.`);
   }
 
@@ -2379,7 +2642,7 @@
           <li>רוצים שעון גם בתחנות? הפעילו את "מצב זמן בתחנות": לכל שאלה יש שעון, ושאלה שהזמן שלה נגמר נחשבת טעות.</li>
         </ul>
         <div class="setting">
-          <span class="setting-text"><span class="setting-name" id="exam-timed-name">מבחן הדמה על זמן</span><span class="setting-sub" id="exam-timed-sub">${examMinutes()} דקות ל-${examSize()} שאלות, כמו במבחן</span></span>
+          <span class="setting-text"><span class="setting-name" id="exam-timed-name">מבחן הדמה על זמן</span><span class="setting-sub" id="exam-timed-sub">${examMinutes()} דקות ל-${examSize()} שאלות, כמו במבחן${examInProgress() ? '. המבחן שכבר התחלתם ימשיך כמו שהתחיל' : ''}</span></span>
           <button type="button" class="switch" role="switch" aria-checked="${state.examTimed}" aria-labelledby="exam-timed-name" aria-describedby="exam-timed-sub" data-action="exam-timed"><span class="switch-knob"></span></button>
         </div>
         <div class="setting">
@@ -2471,13 +2734,13 @@
 
   const examMinutes = () => Math.round((examSize() * CFG.examSecondsPerQuestion) / 60);
 
-  // "מבחן הדמה על זמן". It applies from the next exam.
+  // "מבחן הדמה על זמן". It applies from the next exam (the help sheet says so when one is open).
   function toggleExamTimed() {
     state.examTimed = !state.examTimed;
     save();
     document.querySelectorAll('[data-action="exam-timed"]').forEach((b) => b.setAttribute('aria-checked', String(state.examTimed)));
     const sub = app.querySelector('.station--exam .st-topic');
-    if (sub) sub.textContent = examSub(examSize());
+    if (sub && !examInProgress()) sub.textContent = examSub(examSize());
     play('select');
     announce(state.examTimed ? `מבחן הדמה על זמן: ${examMinutes()} דקות.` : 'מבחן הדמה בלי שעון.');
   }
@@ -2703,6 +2966,7 @@
     },
     locked: (el) => toast(el.dataset.message),
     review: () => startReview(),
+    'exam-review': () => { if (run && run.exam) startReview(run.results.filter((r) => !r.right).map((r) => r.q)); },
     exam: () => startExam(),
     home: () => goHome(true),
     about: () => openAbout(),
@@ -2731,7 +2995,7 @@
     'sheet-close': () => closeSheet(),
     'confirm-exit': () => {
       closeSheet(true);
-      goHome();
+      leaveExam();
     },
     'new-round-ask': () => askNewRound(),
     'new-round': () => newRound(),
@@ -2775,5 +3039,9 @@
     }
   };
 
-  goHome(false);
+  // An exam whose time ran out while the page was closed is handed in now. Not by a page that loads in the background:
+  // nobody would see the result, and the home button leads to it anyway.
+  const openAtLoad = examInProgress();
+  if (openAtLoad && !examLeft(state.exam) && !document.hidden) openExam(openAtLoad, false);
+  else goHome(false);
 }());
