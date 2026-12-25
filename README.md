@@ -58,7 +58,9 @@ block the counter too, so the real number of visits is a bit higher.
   station again brings new questions. A run starts with 3 samples (lives).
 - **A run is saved from its first question and after every answer:** leaving and coming back continues from the next
   question, and the arrow buttons go back to the questions already answered (read-only: the code, the answer given,
-  the explanation). When the run is over (all 9 answered, or no samples left) the station opens its summary
+  the explanation). On the home screen, a station left in the middle says so in its row ("באמצע: ניסוי 4 מתוך 9"), and
+  the big button continues the one played last. With no run open, it leads to the first station that isn't completed
+  yet. When the run is over (all 9 answered, or no samples left) the station opens its summary
   ("מה עשיתם בתחנה", each row opens the question) and **"שאלות חדשות"** starts a new run. A new round drops the
   saved runs.
 - **Two open tabs share one run:** a tab that was left behind (the other one answered, started a new round or reset

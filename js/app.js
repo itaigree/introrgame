@@ -257,8 +257,8 @@
       roundRight: {}, // ids answered right in this round (the cure % counts them)
       briefed: {}, // stations whose story opening was shown in this round
       // The station run in progress (or just finished) per station, so a station continues where it was left.
-      // { round, started: when it was drawn (tells runs apart), qids: [the run's questions in order],
-      //   answers: { id: { chosen, timeout, hint } }, lives }
+      // { round, started: when it was drawn (tells runs apart), played: when it was last opened or answered,
+      //   qids: [the run's questions in order], answers: { id: { chosen, timeout, hint } }, lives }
       stationRuns: {},
       cases: CFG.startCases,
       casesToday: { date: todayKey(), delta: 0 },
@@ -360,9 +360,11 @@
         answers[id] = { chosen, timeout: a.timeout === true, hint: a.hint === true };
       });
     }
+    const started = count(r.started, 0); // 0: saved before runs were stamped
     return {
       round,
-      started: count(r.started, 0), // 0: saved before runs were stamped
+      started,
+      played: Math.max(started, count(r.played, 0)), // a save from before `played`: when it was drawn is the best guess
       qids,
       answers,
       lives: clamp(count(r.lives, CFG.livesPerRun), 0, CFG.livesPerRun)
@@ -397,6 +399,7 @@
     return {
       round: theirs.round,
       started: Math.max(mine.started, theirs.started),
+      played: Math.max(mine.played, theirs.played),
       qids,
       answers,
       lives: Math.min(mine.lives, theirs.lives) // samples only go down during a run
@@ -578,8 +581,23 @@
     return null;
   }
 
+  const hasAnswers = (saved) => !!saved && Object.keys(saved.answers).length > 0;
+
+  // The station's run when it was left in the middle (questions answered, more to go), as it will open. Else null.
+  function runInProgress(st) {
+    const saved = state.stationRuns[st.id];
+    const left = hasAnswers(saved) ? restoreStationRun(st, stationQuestions(st.id), saved) : null;
+    return left && !isRunOver(left) ? left : null;
+  }
+
+  // Where the student is: the run left in the middle that was played last, else the first station still to do.
   function currentStationIndex() {
-    return STATIONS.findIndex((s, i) => stationStatus(i) === 'open');
+    let current = -1;
+    STATIONS.forEach((st, i) => {
+      if (['open', 'cleared'].includes(stationStatus(i)) && runInProgress(st) &&
+        (current < 0 || state.stationRuns[st.id].played > state.stationRuns[STATIONS[current].id].played)) current = i;
+    });
+    return current >= 0 ? current : STATIONS.findIndex((s, i) => stationStatus(i) === 'open');
   }
 
   function examUnlocked() {
@@ -1320,7 +1338,9 @@
     const qs = stationQuestions(st.id);
     const done = masteredIn(qs);
     const topic = `${esc(st.topic)}${st.topicCode ? ` · <code dir="ltr">${esc(st.topicCode)}</code>` : ''}`;
-    const text = `<span class="st-text"><span class="st-name">${esc(st.name)}</span><span class="st-topic">${topic}</span></span>`;
+    const left = status === 'open' || status === 'cleared' ? runInProgress(st) : null;
+    const text = `<span class="st-text"><span class="st-name">${esc(st.name)}</span><span class="st-topic">${topic}</span>${
+      left ? `<span class="st-run">באמצע: ניסוי ${left.index + 1} מתוך ${left.questions.length}</span>` : ''}</span>`;
 
     if (status === 'empty') {
       return `<li><div class="station is-empty" aria-disabled="true">
@@ -1370,7 +1390,12 @@
   function homeCta() {
     const current = currentStationIndex();
     if (current >= 0) {
-      return `<button type="button" class="btn btn--primary btn--big" data-action="station" data-id="${esc(STATIONS[current].id)}">ממשיכים ב${esc(STATIONS[current].name)}${icon('arrowFwd', 20, 2.4)}</button>`;
+      const st = STATIONS[current];
+      const left = runInProgress(st);
+      // A run that ended without clearing the station opens its summary, so nothing starts or continues there.
+      const label = left ? `ממשיכים ב${st.name}, ניסוי ${left.index + 1}`
+        : hasAnswers(state.stationRuns[st.id]) ? `חוזרים ל${st.name}` : `מתחילים ב${st.name}`;
+      return `<button type="button" class="btn btn--primary btn--big" data-action="station" data-id="${esc(st.id)}">${esc(label)}${icon('arrowFwd', 20, 2.4)}</button>`;
     }
     if (!examUnlocked()) return '';
     if (state.examBest != null && openMistakes().length) {
@@ -1602,7 +1627,9 @@
     const answers = Object.assign({}, run.lost);
     run.results.forEach((r) => { answers[r.q.id] = { chosen: r.chosen, timeout: r.timeout, hint: r.hint }; });
     const qids = Object.keys(run.lost).concat(run.questions.map((q) => q.id));
-    const mine = { round: run.round, started: run.started, qids, answers, lives: run.lives };
+    // Later than every other run, whatever the clock says: the home button continues the run played last.
+    const played = Math.max(Date.now(), ...Object.keys(state.stationRuns).map((id) => state.stationRuns[id].played + 1));
+    const mine = { round: run.round, started: run.started, played, qids, answers, lives: run.lives };
     state.stationRuns[sid] = mergeRuns(state.stationRuns[sid], mine, state.stationRuns[sid]);
     if (isRunOver() && run.lives > 0 && !state.stationsCleared[sid]) {
       // Which stations were locked before this clear, so the summary can say whether one just opened.
@@ -1822,8 +1849,8 @@
     return `נשארו ${n} דגימות`;
   }
 
-  function isRunOver() {
-    return run.results.length >= run.questions.length || (run.mode === 'station' && run.lives <= 0);
+  function isRunOver(r = run) {
+    return r.results.length >= r.questions.length || (r.mode === 'station' && r.lives <= 0);
   }
 
   function nextButton() {
