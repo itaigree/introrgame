@@ -170,7 +170,6 @@ pre { margin: 0; }
 .btn:active:not(:disabled) { transform: translateY(1px); }
 .btn--grow { flex: 1 1 0; min-width: 0; }
 .btn--big { min-height: 54px; width: 100%; font-size: 17px; }
-.btn--wide { width: 100%; }
 .btn--icon { width: 52px; padding: 0; flex: none; }
 .btn--primary {
   background: var(--primary);
@@ -312,9 +311,6 @@ b { font-weight: 700; }
   display: flex;
 }
 .cure-bar > span { height: 100%; background: var(--green); border-radius: 999px; display: block; transition: width 0.6s ease; }
-.cure-bar--light { background: #E6EAF0; }
-.cure-bar--light > span { background: var(--green-ink); border-radius: 0; }
-.cure-bar--light > span.is-new { background: var(--green); }
 
 .mistakes {
   display: flex;
@@ -751,6 +747,7 @@ b { font-weight: 700; }
 }
 .hero-caption { font-size: 13.5px; color: #C5D0DC; display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .hero-caption b { color: #FFFFFF; }
+.hero .code { background: var(--panel-deep); }
 .hero code.console-chip { background: var(--panel-deep); box-shadow: inset 0 0 0 1px var(--panel-3); }
 
 .rconsole {
@@ -815,43 +812,12 @@ b { font-weight: 700; }
 .hs-num--yellow { color: var(--hazard); }
 .hs-label { font-size: 12.5px; color: var(--panel-label); font-weight: 600; }
 
-/* ---------- Success tiles ---------- */
+/* ---------- Right answer: explanation, then what it added ---------- */
 
-.tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-.tile {
-  background: var(--surface);
-  border-radius: 14px;
-  padding: 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  box-shadow: var(--shadow-card);
-  min-width: 0;
-}
-.tile-label { font-size: 12.5px; font-weight: 600; color: var(--muted); }
-.tile-row { display: flex; align-items: center; gap: 6px; }
-.tile-num { font-family: var(--mono); font-weight: 700; font-size: 24px; line-height: 1.1; }
-.gain { font-size: 12px; font-weight: 700; color: var(--green-ink); background: var(--green-soft); border-radius: 999px; padding: 2px 7px; }
-.streak-bolt .bolt { width: 18px; height: 18px; }
-.tile-note { font-size: 12.5px; font-weight: 500; color: var(--streak-ink); }
-
-.slowdown {
-  background: var(--surface);
-  border-radius: 14px;
-  padding: 10px 14px;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  box-shadow: var(--shadow-card);
-}
-.slowdown svg { flex: none; }
-.slowdown-text { display: flex; flex-direction: column; gap: 1px; flex: 1; min-width: 0; }
-.slowdown-title { font-weight: 700; font-size: 15px; }
-.slowdown-sub { font-size: 13px; color: var(--muted); }
-
-.why-right { padding: 12px 14px; gap: 8px; border-radius: 14px; }
-.why-right-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.why-right .card-title { font-size: 15px; font-weight: 700; }
+.why-right,
+.code-card { padding: 12px 14px; gap: 8px; border-radius: 14px; }
+.card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.card-head .card-title { font-size: 15px; font-weight: 700; }
 .why-right-list {
   list-style: none;
   margin: 0;
@@ -865,6 +831,9 @@ b { font-weight: 700; }
 }
 .why-right-list li { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
 .why-right-list .tbl-wrap { align-self: stretch; }
+.gain-line { font-size: 13.5px; font-weight: 600; color: var(--muted); text-align: center; }
+.gain-line .bolt { display: inline-block; vertical-align: -1px; margin-inline-end: 3px; }
+.gain-num { color: var(--green-ink); font-weight: 700; }
 .inline-vec { font-family: var(--mono); font-size: 12.5px; white-space: pre-wrap; }
 .iv.m-on { color: var(--primary-dark); font-weight: 700; }
 .iv.m-off { color: #6B7685; }

@@ -71,8 +71,9 @@ block the counter too, so the real number of visits is a bit higher.
   questions the code has a **hidden bug** and does something else (for example `week1 + week2 / 2` for an average).
   After answering, a card explains the bug and the fix ("באג נסתר בקוד", or "תפסתם את הבאג!" when the answer was
   right). The answers themselves are what R really prints, as always.
-- A wrong answer costs a sample and shows a step-by-step explanation of what R did, plus why that specific wrong
-  answer is tempting. **"הצגת השאלה שוב"** shows the code and the 4 options again, read-only.
+- After an answer the code stays on the screen, above its explanation. A wrong answer costs a sample and shows a
+  step-by-step explanation of what R did, plus why that specific wrong answer is tempting. **"הצגת השאלה שוב"** shows
+  the whole question with the 4 options again, read-only.
 - **The cure %** grows with right answers and reaches 100% when every station has been completed. Then
   **"מתחילים מחדש עם שאלות חדשות"** starts a new round: the stations and the cure start over, and each station
   brings questions the student hasn't seen yet. What they solved, their mistakes and their exam record are kept.

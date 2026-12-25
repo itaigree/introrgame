@@ -2010,12 +2010,12 @@
     const caption = !output
       ? `<p class="hero-caption">התשובה הנכונה: <span class="hero-answer">${answerInline(right)}</span></p>`
       : `<p class="hero-caption">${isErrorOutput(output) ? 'ולכן R עוצר עם שגיאה:' : 'ולכן הפלט הוא'} ${consoleChip(output)}</p>`;
+    // The code first: the explanation talks about it.
     const heroVisual = heroIndex >= 0
-      ? `<div class="hero-visual">${stepVisual(q.explanation[heroIndex], true)}</div>${caption}`
+      ? `${codeBlock(q.code)}<div class="hero-visual">${stepVisual(q.explanation[heroIndex], true)}</div>${caption}`
       : `<pre class="rconsole" dir="ltr" aria-label="קונסולת R">${consoleLines(q.code, output)}</pre>${output ? '' : caption}`;
 
     const gained = f.cureAfter - f.cureBefore;
-    const slowed = -f.cases;
     const label = `תשובה נכונה · ${LETTERS[q.answer]}${f.hint ? ' · עם רמז' : ''}`;
     const title = run.mode === 'review' ? 'הדגימה נוקתה!' : 'הניסוי הצליח!';
 
@@ -2029,36 +2029,17 @@
           ${heroVisual}
         </section>
 
-        <div class="tiles">
-          <div class="tile">
-            <span class="tile-label">התרופה מוכנה</span>
-            <span class="tile-row"><span class="tile-num" dir="ltr">${f.cureAfter}%</span>${gained > 0 ? `<span class="gain" dir="ltr">+${gained}</span>` : ''}</span>
-            <span class="cure-bar cure-bar--light" role="progressbar" aria-label="התרופה מוכנה" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${f.cureAfter}"><span style="width:${f.cureBefore}%"></span><span class="is-new" style="width:${Math.max(0, gained)}%"></span></span>
-          </div>
-          <div class="tile">
-            <span class="tile-label">ברצף</span>
-            <span class="tile-row"><span class="streak-bolt">${BOLT}</span><span class="tile-num" dir="ltr">${state.streak}</span></span>
-            <span class="tile-note">השיא שלכם: ${state.bestStreak}</span>
-          </div>
-        </div>
-
-        <div class="slowdown">
-          <svg width="74" height="30" viewBox="0 0 74 30" fill="none" aria-hidden="true" focusable="false"><path d="M72 22 60 14l-10 4-12-10-10 3-10 8-14 6" stroke="#127A3E" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="4" cy="27" r="2.6" fill="#127A3E"/></svg>
-          <span class="slowdown-text">
-            <span class="slowdown-title">ההתפשטות מאטה</span>
-            <span class="slowdown-sub">${slowed > 0 ? `${thousands(slowed)} חולים חדשים פחות, בזכותכם` : 'אין חולים חדשים, בזכותכם'}</span>
-          </span>
-        </div>
-
         ${bugCard(q, true)}
 
         <section class="card why-right" aria-labelledby="why-right-title">
-          <div class="why-right-head">
+          <div class="card-head">
             <h2 class="card-title" id="why-right-title">למה זה נכון?</h2>
             <button type="button" class="link-btn" data-action="try-r">${icon('terminal', 18)}נסו ב-R</button>
           </div>
           <ul class="why-right-list" role="list">${stepsCompact(q, heroIndex)}</ul>
         </section>
+        <p class="gain-line">התרופה <bdi dir="ltr" class="gain-num">${f.cureAfter}%</bdi>${gained > 0 ? ` <bdi dir="ltr">(+${gained})</bdi>` : ''}${
+          state.streak >= 2 ? ` · ${BOLT}${state.streak} ברצף` : ''}</p>
 
         <div class="actions">${nextButton().replace('btn--grow', 'btn--big')}</div>
       </div>`);
@@ -2085,7 +2066,13 @@
         </section>
 
         ${compareBoxes(q, f.chosen, f.timeout)}
-        <button type="button" class="btn btn--ghost btn--wide" data-action="show-question">${icon('eye', 20)}הצגת השאלה שוב</button>
+        <section class="card code-card" aria-labelledby="code-title">
+          <div class="card-head">
+            <h2 class="card-title" id="code-title">הקוד</h2>
+            <button type="button" class="link-btn" data-action="show-question">${icon('eye', 18)}הצגת השאלה שוב</button>
+          </div>
+          ${codeBlock(q.code)}
+        </section>
         ${bugCard(q, false)}
         ${stepsFull(q)}
         ${f.timeout ? '' : whyWrongCard(q, f.chosen)}
