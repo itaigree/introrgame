@@ -1034,6 +1034,14 @@ code.console-chip.is-err { color: var(--danger-on-dark); }
 
 .list-card { gap: 6px; padding: 14px 10px 8px; }
 .list-card .card-title { padding: 0 4px 4px; font-size: 15px; font-weight: 700; }
+/* The exam's result: its questions under their topics, the right ones folded away. */
+.list-note { padding: 0 4px; font-size: 13px; color: var(--muted); }
+.list-topic { padding: 6px 4px 0; font-size: 13px; font-weight: 700; color: var(--primary); }
+.list-more { min-height: 44px; margin: -8px 0; padding: 0 4px; display: flex; align-items: center; justify-content: space-between; gap: 8px; border-radius: 10px; cursor: pointer; list-style: none; }
+.list-more::-webkit-details-marker { display: none; }
+.list-card .list-more .card-title { padding: 0; }
+.list-more .ico { color: #6B7685; transform: rotate(-90deg); transition: transform 0.15s; }
+[open] > .list-more .ico { transform: rotate(90deg); }
 .results { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
 .results li + li { border-top: 1px solid #EEF1F5; }
 .result-row {
@@ -1081,7 +1089,8 @@ code.rr-code {
 /* ---------- Exam result ---------- */
 
 .hero--exam { align-items: center; text-align: center; gap: 6px; padding: 18px 14px 20px; }
-.score { font-family: var(--mono); font-weight: 700; font-size: 64px; line-height: 1; color: var(--green); letter-spacing: -2px; }
+.score { font-family: var(--mono); font-weight: 700; font-size: 64px; line-height: 1; color: var(--panel-text); letter-spacing: -2px; }
+.score.is-good { color: var(--green); }
 .score-sub { font-size: 16px; font-weight: 600; color: var(--panel-text); }
 .best-chip {
   margin-top: 6px;

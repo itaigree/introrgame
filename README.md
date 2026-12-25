@@ -82,6 +82,9 @@ block the counter too, so the real number of visits is a bit higher.
 - **"מכינים את התרופה"** is a mock exam with questions from all stations, easy to hard within each topic, and no
   feedback until the end, like the real exam. It is timed by default (90 seconds a question); students can turn the
   clock off in the menu (⋯).
+- **The exam's result says what to practise:** the score in each topic, weakest first (each row opens its station),
+  and then the mistakes under their topics, with the right answers folded away. The main button goes straight to
+  fixing this exam's mistakes. The trophy is only for beating an earlier score.
 - **A mock exam that was started is saved** from its first question, after every choice and every step between
   questions. After a reload, a closed tab or a page the phone's browser dropped, the home screen offers it before
   anything else ("ממשיכים במבחן הדמה, שאלה 12"): the same questions, the answers given so far, and the clock, which kept

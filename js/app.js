@@ -1816,8 +1816,9 @@
       .slice(0, CFG.perRun[level]));
   }
 
-  function startReview() {
-    const qs = openMistakes();
+  // `list`: only these questions (the mistakes of one exam). Without it, everything that waits for a review.
+  function startReview(list) {
+    const qs = list || openMistakes();
     if (!qs.length) return;
     run = { mode: 'review', questions: qs, index: 0, results: [] };
     showQuestion();
@@ -2353,33 +2354,93 @@
     save();
     run.exam = { right, score, prevBest, auto };
     renderExamResult(focus);
-    play(score >= 60 ? 'success' : 'fail');
-    if (score >= 60) confetti();
+    play(score >= GOOD_SCORE ? 'success' : 'fail');
+    if (score >= GOOD_SCORE) confetti();
+  }
+
+  // From here up the result is green and celebrated.
+  const GOOD_SCORE = 60;
+
+  // How the exam went in each station: { st, items: [{ r, i }] (i: the question's place in the exam), right }, weakest first.
+  function examByStation() {
+    const items = run.results.map((r, i) => ({ r, i }));
+    const groups = STATIONS.map((st) => {
+      const own = items.filter((x) => x.r.q.station === st.id);
+      return { st, items: own, right: own.filter((x) => x.r.right).length };
+    }).filter((g) => g.items.length);
+    return groups.sort((a, b) => a.right / a.items.length - b.right / b.items.length || b.items.length - a.items.length);
+  }
+
+  function examStationRow(g) {
+    const { st, right } = g;
+    const index = STATIONS.indexOf(st);
+    const locked = stationStatus(index) === 'locked';
+    const action = locked
+      ? `aria-disabled="true" data-action="locked" data-message="${esc(`סיימו קודם את ${previousPlayable(index).name}`)}"`
+      : `data-action="station" data-id="${esc(st.id)}"`;
+    return `<li><button type="button" class="station${locked ? ' is-locked' : ''}" ${action}>
+        <span class="st-icon">${icon(st.icon, 20)}</span>
+        <span class="st-text"><span class="st-name">${esc(st.topic || st.name)}</span>${st.topic ? `<span class="st-topic">תחנה: ${esc(st.name)}</span>` : ''}</span>
+        <span class="st-end">
+          <span class="sr-only">${right} מתוך ${g.items.length} נכונות${locked ? ', נעולה' : ''}</span>
+          <span class="st-count" dir="ltr" aria-hidden="true">${right}/${g.items.length}</span>${icon(locked ? 'lock' : 'chevronFwd', 18, 2.4)}
+        </span>
+      </button></li>`;
+  }
+
+  // The questions of the exam that were answered right (or not), under their topics, in the order of the rows above them.
+  function examList(groups, right) {
+    return groups.map((g) => ({ st: g.st, items: g.items.filter((x) => x.r.right === right) })).filter((g) => g.items.length)
+      .map((g) => `<div class="list-group">
+          <h3 class="list-topic">${esc(g.st.topic || g.st.name)}</h3>
+          <ul class="results" role="list">${g.items.map((x) => resultRow(x.r, x.i, 'explain')).join('')}</ul>
+        </div>`).join('');
   }
 
   function renderExamResult(focus) {
     const e = run.exam;
     const total = run.results.length;
-    // A trophy only for a real score: a first exam above 0%, or one that beats the earlier best.
-    const newBest = e.score > 0 && (e.prevBest == null || e.score > e.prevBest);
-    const bestChip = newBest
-      ? `<span class="best-chip is-new">${icon('trophy', 16)}שיא חדש!</span>`
-      : e.prevBest == null
-        ? '' // a first exam at 0%: no record to show
+    const wrong = total - e.right;
+    const groups = examByStation();
+    // A trophy only for beating an earlier score.
+    const chip = e.prevBest == null
+      ? '<span class="best-chip">המבחן הראשון שלכם</span>'
+      : e.score > e.prevBest
+        ? `<span class="best-chip is-new">${icon('trophy', 16)}שיא חדש!</span>`
         : `<span class="best-chip">השיא שלכם: <bdi dir="ltr">${state.examBest}%</bdi></span>`;
+    const mistakes = wrong ? `<section class="card list-card" aria-labelledby="results-title">
+          <h2 class="card-title" id="results-title">${wrong === 1 ? 'הטעות שלכם' : `${wrong} הטעויות שלכם`}</h2>
+          <p class="list-note">${wrong === 1 ? 'היא מחכה' : 'הן מחכות'} לתיקון גם ב"דגימות מזוהמות" במסך הבית.</p>
+          ${examList(groups, false)}
+        </section>` : '';
+    const rights = e.right ? `<details class="card list-card">
+          <summary class="list-more"><span class="card-title">${e.right === 1 ? 'התשובה הנכונה שלכם' : `${e.right} התשובות הנכונות שלכם`}</span>${icon('chevronFwd', 18, 2.4)}</summary>
+          ${examList(groups, true)}
+        </details>` : '';
+    const main = wrong
+      ? `<button type="button" class="btn btn--primary btn--grow" data-action="exam-review">${wrong === 1 ? 'לתיקון הטעות' : `לתיקון ${wrong} הטעויות`}${icon('arrowFwd', 20, 2.4)}</button>`
+      : '<button type="button" class="btn btn--primary btn--grow" data-action="home">חזרה למעבדה</button>';
     show('summary', `<div class="screen screen--summary">
         ${topbar('מכינים את התרופה', 'תוצאות המבחן', 'close', 'חזרה למעבדה', '')}
         <section class="hero hero--exam">
           ${e.auto ? '<span class="hero-label hero-label--hazard">הזמן נגמר, המבחן הוגש</span>' : '<span class="hero-label">המבחן הוגש</span>'}
           <h1 class="sr-only">תוצאות המבחן: ${e.score}%</h1>
-          <span class="score" dir="ltr" aria-hidden="true">${e.score}%</span>
+          <span class="score${e.score >= GOOD_SCORE ? ' is-good' : ''}" dir="ltr" aria-hidden="true">${e.score}%</span>
           <span class="score-sub">${e.right} מתוך ${total} נכונות</span>
-          ${bestChip}
+          ${chip}
         </section>
-        ${resultList(run.results, 'כל השאלות')}
+        <section class="stations" aria-labelledby="topics-title">
+          <div class="section-head">
+            <h2 id="topics-title">${wrong ? 'מה כדאי לתרגל?' : 'התוצאות לפי נושא'}</h2>
+            ${wrong ? '<span class="section-meta">מהחלש לחזק</span>' : ''}
+          </div>
+          <ul class="station-list" role="list">${groups.map(examStationRow).join('')}</ul>
+        </section>
+        ${mistakes}
+        ${rights}
         <div class="actions actions--row">
           <button type="button" class="btn btn--ghost" data-action="exam">מבחן חדש</button>
-          <button type="button" class="btn btn--primary btn--grow" data-action="home">חזרה למעבדה</button>
+          ${main}
         </div>
       </div>`, focus);
     announce(`${e.auto ? 'הזמן נגמר. ' : ''}ציון: ${e.score}%. ${e.right} מתוך ${total} נכונות.`);
@@ -2886,6 +2947,7 @@
     },
     locked: (el) => toast(el.dataset.message),
     review: () => startReview(),
+    'exam-review': () => { if (run && run.exam) startReview(run.results.filter((r) => !r.right).map((r) => r.q)); },
     exam: () => startExam(),
     home: () => goHome(true),
     about: () => openAbout(),
