@@ -448,6 +448,8 @@ b { font-weight: 700; }
 .station--exam.is-locked .st-icon { background: var(--hazard); color: var(--panel); }
 .station--exam .st-name { font-weight: 700; }
 .station--exam .st-topic { color: #B9C5D2; }
+.station--exam .st-run { color: var(--hazard); }
+.st-left { white-space: nowrap; }
 .station--exam .st-end,
 .station--exam.is-locked .st-end,
 .station--exam .st-best { color: #B9C5D2; }

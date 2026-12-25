@@ -266,6 +266,10 @@
       streak: 0,
       bestStreak: 0,
       examBest: null,
+      // The mock exam that was started and not handed in yet, so a reload or a closed page doesn't lose it, or null.
+      // { started: tells exams apart, endsAt: when its time is up (0 = no clock), qids, answers: { id: option }, at: the question's id }
+      exam: null,
+      examClosed: 0, // `started` of the last exam that was handed in or left: an older copy of it never comes back
       victoryShown: false,
       sound: true,
       timeMode: CFG.timeModeDefault, // "מצב זמן": a countdown on every station question
@@ -336,6 +340,8 @@
     s.streak = count(saved.streak, 0);
     s.bestStreak = Math.max(count(saved.bestStreak, 0), s.streak);
     s.examBest = Number.isFinite(saved.examBest) ? clamp(Math.round(saved.examBest), 0, 100) : null;
+    s.examClosed = count(saved.examClosed, 0);
+    s.exam = cleanExam(saved.exam, s.examClosed);
     s.victoryShown = saved.victoryShown === true;
     s.sound = saved.sound !== false;
     if (typeof saved.timeMode === 'boolean') s.timeMode = saved.timeMode;
@@ -371,6 +377,22 @@
     };
   }
 
+  // The saved open exam. As in a station run, questions this tab doesn't know are kept: examInProgress() leaves them out.
+  function cleanExam(e, closed) {
+    if (!isObj(e) || !Array.isArray(e.qids)) return null;
+    const started = count(e.started, 0);
+    const qids = e.qids.filter((id, i, all) => typeof id === 'string' && all.indexOf(id) === i);
+    if (started <= closed || !qids.length) return null;
+    const answers = {};
+    if (isObj(e.answers)) {
+      qids.forEach((id) => {
+        const a = e.answers[id];
+        if (Number.isInteger(a) && a >= 0 && a <= 3) answers[id] = a;
+      });
+    }
+    return { started, endsAt: count(e.endsAt, 0), qids, answers, at: qids.includes(e.at) ? e.at : qids[0] };
+  }
+
   /*
    * Two tabs (or windows) of the game share one save. Each tab remembers the save as it last read or
    * wrote it (`synced`), so when the other tab saved in between, the two can be merged without losing
@@ -404,6 +426,21 @@
       answers,
       lives: Math.min(mine.lives, theirs.lives) // samples only go down during a run
     };
+  }
+
+  // The open mock exam as two tabs have it: an exam that was closed in either is gone, and of two different ones the
+  // newer stays. The same exam: an answer (and the place) is mine if I changed it since the last sync, else theirs.
+  function mergeExams(base, mine, theirs, closed) {
+    const [a, b] = [mine, theirs].map((e) => (e && e.started > closed ? e : null));
+    if (!a || !b) return a || b;
+    if (a.started !== b.started) return a.started > b.started ? a : b;
+    const was = base && base.started === a.started ? base : { answers: {} };
+    const answers = {};
+    b.qids.forEach((id) => {
+      const chosen = a.answers[id] !== was.answers[id] ? a.answers[id] : b.answers[id];
+      if (chosen != null) answers[id] = chosen;
+    });
+    return { started: b.started, endsAt: b.endsAt, qids: b.qids, answers, at: a.at !== was.at ? a.at : b.at };
   }
 
   function mergeStates(base, mine, theirs) {
@@ -462,6 +499,8 @@
     m.streak = pick('streak');
     m.bestStreak = Math.max(mine.bestStreak, theirs.bestStreak, m.streak);
     m.examBest = mine.examBest == null ? theirs.examBest : theirs.examBest == null ? mine.examBest : Math.max(mine.examBest, theirs.examBest);
+    m.examClosed = Math.max(mine.examClosed, theirs.examClosed);
+    m.exam = mergeExams(base && base.exam, mine.exam, theirs.exam, m.examClosed);
     m.sound = pick('sound');
     m.timeMode = pick('timeMode');
     m.examTimed = pick('examTimed');
@@ -513,13 +552,12 @@
   // open one (other screens read the state when they render).
   window.addEventListener('storage', (e) => {
     if (e.key !== STORAGE_KEY || e.newValue == null) return; // a removal is followed by the new save
-    if (!pullSaved()) return;
+    const changed = pullSaved();
+    // A tab from before exams were saved writes its save without them: put the open one back.
+    if (state.exam && synced && !synced.state.exam) save();
+    if (!changed) return;
     touchToday();
-    if (screen === 'home' && !sheet) {
-      const y = window.scrollY;
-      renderHome(false);
-      window.scrollTo(0, y);
-    }
+    if (screen === 'home' && !sheet) redrawHome();
     if (screen === 'question') catchUp(document.hasFocus());
   });
 
@@ -602,10 +640,30 @@
 
   function examUnlocked() {
     if (!QUESTIONS.length) return false;
-    return !CFG.lockStations || state.round > 1 || allCleared();
+    return !CFG.lockStations || state.round > 1 || allCleared() || !!examInProgress();
   }
 
   const examSize = () => Math.min(CFG.examMax, QUESTIONS.length);
+
+  // Seconds left on the saved exam's clock, which also ran while the page was closed. No clock: Infinity.
+  const examLeft = (saved) => (saved.endsAt
+    ? clamp((saved.endsAt - Date.now()) / 1000, 0, saved.qids.length * CFG.examSecondsPerQuestion)
+    : Infinity);
+
+  const examAnswers = (saved, questions) => questions.map((q) => (saved.answers[q.id] == null ? null : saved.answers[q.id]));
+
+  // The open mock exam as it will continue, without questions that are gone from the bank. null when there is none, and
+  // when its time ran out before anything was answered: there is nothing to hand in.
+  function examInProgress() {
+    const saved = state.exam;
+    if (!saved) return null;
+    const here = (id) => Q_BY_ID.has(id);
+    const questions = saved.qids.filter(here).map((id) => Q_BY_ID.get(id));
+    const answers = examAnswers(saved, questions);
+    if (!questions.length || (!examLeft(saved) && answers.every((a) => a == null))) return null;
+    const before = saved.qids.slice(0, saved.qids.indexOf(saved.at)).filter(here).length;
+    return { mode: 'exam', started: saved.started, epoch: state.epoch, questions, answers, index: Math.min(before, questions.length - 1), results: [], timer: null };
+  }
 
   /* ================================================================
    * Recording answers
@@ -628,7 +686,8 @@
     return real;
   }
 
-  function recordAnswer(q, right, countStreak) {
+  // Counts one answer. The caller saves.
+  function countAnswer(q, right, countStreak) {
     const cureBefore = curePct();
     const amount = amountIn(right ? CFG.casesPerRight : CFG.casesPerWrong);
     const a = state.attempts[q.id] || (state.attempts[q.id] = { right: 0, wrong: 0 });
@@ -647,8 +706,13 @@
       if (!state.mistakes.includes(q.id)) state.mistakes.push(q.id);
     }
     const cases = changeCases(right ? -amount : amount);
-    save();
     return { cureBefore, cureAfter: curePct(), cases };
+  }
+
+  function recordAnswer(q, right, countStreak) {
+    const rec = countAnswer(q, right, countStreak);
+    save();
+    return rec;
   }
 
   /* ================================================================
@@ -889,7 +953,10 @@
   // Back in this tab: another one may have played this station meanwhile (see catchUp).
   const backInTab = () => {
     if (screen !== 'question' || document.hidden || catchUp(true)) return;
-    if (run && run.expired) submitAnswer(true); // the clock ran out while the student was in another window
+    if (run && run.expired) { // the clock ran out while the student was in another window
+      if (run.mode === 'exam') submitExam(true);
+      else submitAnswer(true);
+    }
   };
   document.addEventListener('visibilitychange', backInTab);
   window.addEventListener('focus', backInTab);
@@ -1371,6 +1438,15 @@
     return `מבחן דמה · ${n} שאלות${state.examTimed ? ' · על זמן' : ''}`;
   }
 
+  // The open exam's line in its row: where it stopped, and its clock (see tickExamRow).
+  function examRunLine(exam) {
+    if (!exam) return '';
+    const left = examLeft(state.exam);
+    const text = !left ? 'הזמן נגמר'
+      : `באמצע: שאלה ${exam.index + 1} מתוך ${exam.questions.length}${left < Infinity ? `, <span class="st-left">נשארו <bdi dir="ltr" id="exam-left">${clock(left)}</bdi></span>` : ''}`;
+    return `<span class="st-run">${text}</span>`;
+  }
+
   function examRow() {
     const unlocked = examUnlocked();
     const n = examSize();
@@ -1382,12 +1458,18 @@
       : `<span class="st-end">${icon('lock', 18)}<span class="sr-only">נעול</span></span>`;
     return `<li><button type="button" class="station station--exam${unlocked ? '' : ' is-locked'}" ${unlocked ? 'data-action="exam"' : 'aria-disabled="true" data-action="locked" data-message="סיימו קודם את כל התחנות"'}>
         <span class="st-icon">${icon('flask', 20, 2.2)}</span>
-        <span class="st-text"><span class="st-name">מכינים את התרופה</span><span class="st-topic">${sub}</span></span>
+        <span class="st-text"><span class="st-name">מכינים את התרופה</span><span class="st-topic">${sub}</span>${examRunLine(examInProgress())}</span>
         ${end}
       </button></li>`;
   }
 
   function homeCta() {
+    // An open exam comes first: its clock is running.
+    const exam = examInProgress();
+    if (exam) {
+      const label = examLeft(state.exam) ? `ממשיכים במבחן הדמה, שאלה ${exam.index + 1}` : 'לתוצאות המבחן';
+      return `<button type="button" class="btn btn--primary btn--big" data-action="exam">${label}${icon('arrowFwd', 20, 2.4)}</button>`;
+    }
     const current = currentStationIndex();
     if (current >= 0) {
       const st = STATIONS[current];
@@ -1466,7 +1548,7 @@
     const day = Math.max(1, state.daysPlayed.length);
     const delta = state.casesToday.date === todayKey() ? state.casesToday.delta : 0;
     const scale = clamp(CFG.startCases ? state.cases / CFG.startCases : 1, 0.6, 1.3);
-    const current = currentStationIndex();
+    const current = examInProgress() ? -1 : currentStationIndex(); // the row the big button leads to
     const playable = playableStations();
     const cleared = playable.filter((s) => state.stationsCleared[s.id]).length;
     const mistakes = openMistakes().length;
@@ -1533,6 +1615,26 @@
 
         ${cta ? `<div class="actions">${cta}</div>` : ''}
       </div>`, focus);
+    window.clearInterval(homeClock);
+    if (document.getElementById('exam-left')) homeClock = window.setInterval(tickExamRow, 1000);
+  }
+
+  // Draws the home screen again in place.
+  function redrawHome() {
+    const y = window.scrollY;
+    renderHome(false);
+    window.scrollTo(0, y);
+  }
+
+  // The clock of an open exam keeps running on the home screen. When it runs out, the big button leads to the result:
+  // the exam isn't handed in from here, because the student may be in it in another window.
+  let homeClock = 0;
+  function tickExamRow() {
+    const el = document.getElementById('exam-left');
+    const left = el && state.exam ? examLeft(state.exam) : 0;
+    if (left) el.textContent = clock(left);
+    else if (!el) window.clearInterval(homeClock);
+    else if (!sheet) redrawHome();
   }
 
   /* ================================================================
@@ -1649,6 +1751,7 @@
    * and backInTab() does the rest.
    */
   function catchUp(attended) {
+    if (run && run.mode === 'exam') return catchUpExam(attended);
     if (!run || run.mode !== 'station') return false;
     pullSaved();
     const saved = state.stationRuns[run.station.id];
@@ -1667,6 +1770,25 @@
     if (screen === 'question') {
       toast(run.index ? `התקדמתם בחלון אחר. ממשיכים מניסוי ${run.index + 1}` : 'התחלתם שאלות חדשות בחלון אחר');
     }
+    return true;
+  }
+
+  // The mock exam: while it is still the open one, this tab takes over what the other one answered in it. Once it was
+  // handed in or left there (or the progress was reset), it is over here too, so it is never counted twice.
+  function catchUpExam(attended) {
+    if (run.ended) return false;
+    pullSaved();
+    const saved = state.exam;
+    const wasReset = run.epoch !== state.epoch;
+    if (!wasReset && saved && saved.started === run.started) {
+      run.answers = examAnswers(saved, run.questions);
+      if (screen === 'question') showExamAnswers();
+      return false;
+    }
+    if (run.timer) run.timer.stop();
+    if (!attended) return true;
+    renderHome();
+    toast(wasReset ? 'ההתקדמות אופסה בחלון אחר' : 'המבחן הזה כבר נסגר בחלון אחר');
     return true;
   }
 
@@ -1799,13 +1921,23 @@
 
   function pickOption(index) {
     if (!run || screen !== 'question') return;
-    if (run.mode === 'exam') run.answers[run.index] = index;
-    else run.selected = index;
-    app.querySelectorAll('.option').forEach((b) => b.setAttribute('aria-pressed', String(Number(b.dataset.index) === index)));
+    if (run.mode === 'exam') {
+      if (catchUp(true)) return;
+      run.answers[run.index] = index;
+      state.exam.answers[run.questions[run.index].id] = index;
+      save();
+      showExamAnswers();
+    } else {
+      run.selected = index;
+      markOption(index);
+    }
     const submit = app.querySelector('[data-action="submit"]');
     if (submit) submit.disabled = false;
-    if (run.mode === 'exam') updateExamProgress();
     play('select');
+  }
+
+  function markOption(index) {
+    app.querySelectorAll('.option').forEach((b) => b.setAttribute('aria-pressed', String(Number(b.dataset.index) === index)));
   }
 
   function submitAnswer(timeout) {
@@ -2096,14 +2228,56 @@
    * Mock exam
    * ================================================================ */
 
+  // An exam that was started continues where it was left; else a new one starts. It is saved from its first question,
+  // and after every choice and every step between questions.
   function startExam() {
+    pullSaved();
     if (!examUnlocked()) return;
-    const qs = examQuestions();
-    run = { mode: 'exam', questions: qs, index: 0, answers: qs.map(() => null), results: [], timer: null };
+    const open = examInProgress();
+    if (open) {
+      openExam(open);
+      if (run && !run.ended) toast(`ממשיכים משאלה ${run.index + 1}`);
+      return;
+    }
+    const qids = examQuestions().map((q) => q.id);
+    const started = Math.max(Date.now(), state.examClosed + 1, state.exam ? state.exam.started + 1 : 0); // later than any before it, whatever the clock says
     // The exam clock is on unless the student turned "מבחן הדמה על זמן" off.
-    if (state.examTimed) run.timer = createTimer(qs.length * CFG.examSecondsPerQuestion, updateStrip, () => submitExam(true), true);
+    const endsAt = state.examTimed ? Date.now() + qids.length * CFG.examSecondsPerQuestion * 1000 : 0;
+    state.exam = { started, endsAt, qids, answers: {}, at: qids[0] };
+    save();
+    openExam(examInProgress());
+  }
+
+  // `focus`: see goHome.
+  function openExam(exam, focus) {
+    run = exam;
+    const left = examLeft(state.exam);
+    if (!left) {
+      submitExam(true, focus); // its time ran out meanwhile
+      return;
+    }
+    if (left < Infinity) run.timer = createTimer(left, updateStrip, examTimeUp, true);
     renderExamQuestion();
     if (run.timer) run.timer.start();
+  }
+
+  // The student may be in this very exam in another window: if not, backInTab() hands it in.
+  function examTimeUp() {
+    if (document.hasFocus()) submitExam(true);
+    else run.expired = true;
+  }
+
+  // Handed in, or left on purpose. The caller saves.
+  function closeExam() {
+    state.examClosed = run.started;
+    state.exam = null;
+  }
+
+  function leaveExam() {
+    if (catchUp(true)) return;
+    closeExam();
+    save();
+    goHome();
   }
 
   // Like the real exam: questions from every station, in station (lesson) order, easy → hard
@@ -2150,8 +2324,10 @@
     if (run.timer) updateStrip(run.timer.left());
   }
 
-  function updateExamProgress() {
+  // The marked option and the progress, after an answer here or in another tab.
+  function showExamAnswers() {
     const n = run.questions.length;
+    markOption(run.answers[run.index]);
     const text = document.getElementById('strip-text');
     if (text) text.textContent = `עניתם על ${answeredCount()} מתוך ${n}`;
     const bar = document.getElementById('answered-bar');
@@ -2162,12 +2338,15 @@
 
   function examMove(step) {
     const target = run.index + step;
-    if (target < 0 || target >= run.questions.length) return;
+    if (target < 0 || target >= run.questions.length || catchUp(true)) return;
     run.index = target;
+    state.exam.at = run.questions[target].id;
+    save();
     renderExamQuestion();
   }
 
   function askSubmitExam() {
+    if (catchUp(true)) return;
     const missing = run.questions.length - answeredCount();
     if (!missing) {
       submitExam(false);
@@ -2183,25 +2362,27 @@
     });
   }
 
-  function submitExam(auto) {
-    if (!run || run.mode !== 'exam' || run.ended) return;
+  function submitExam(auto, focus) {
+    if (!run || run.mode !== 'exam' || run.ended || catchUp(true)) return;
     if (run.timer) run.timer.stop();
     if (sheet) closeSheet();
     run.ended = true;
     run.results = run.questions.map((q, i) => ({ q, chosen: run.answers[i], right: run.answers[i] === q.answer }));
-    run.results.forEach((r) => recordAnswer(r.q, r.right, false));
+    // Closed and counted in one save, so no reload or other tab can count it again.
+    closeExam();
+    run.results.forEach((r) => countAnswer(r.q, r.right, false));
     const right = run.results.filter((r) => r.right).length;
     const score = Math.round((100 * right) / run.results.length);
     const prevBest = state.examBest;
     state.examBest = prevBest == null ? score : Math.max(prevBest, score);
     save();
     run.exam = { right, score, prevBest, auto };
-    renderExamResult();
+    renderExamResult(focus);
     play(score >= 60 ? 'success' : 'fail');
     if (score >= 60) confetti();
   }
 
-  function renderExamResult() {
+  function renderExamResult(focus) {
     const e = run.exam;
     const total = run.results.length;
     // A trophy only for a real score: a first exam above 0%, or one that beats the earlier best.
@@ -2225,7 +2406,7 @@
           <button type="button" class="btn btn--ghost" data-action="exam">מבחן חדש</button>
           <button type="button" class="btn btn--primary btn--grow" data-action="home">חזרה למעבדה</button>
         </div>
-      </div>`);
+      </div>`, focus);
     announce(`${e.auto ? 'הזמן נגמר. ' : ''}ציון: ${e.score}%. ${e.right} מתוך ${total} נכונות.`);
   }
 
@@ -2758,7 +2939,7 @@
     'sheet-close': () => closeSheet(),
     'confirm-exit': () => {
       closeSheet(true);
-      goHome();
+      leaveExam();
     },
     'new-round-ask': () => askNewRound(),
     'new-round': () => newRound(),
@@ -2802,5 +2983,9 @@
     }
   };
 
-  goHome(false);
+  // An exam whose time ran out while the page was closed is handed in now. Not by a page that loads in the background:
+  // nobody would see the result, and the home button leads to it anyway.
+  const openAtLoad = examInProgress();
+  if (openAtLoad && !examLeft(state.exam) && !document.hidden) openExam(openAtLoad, false);
+  else goHome(false);
 }());
