@@ -1912,7 +1912,7 @@
   function pickOption(index) {
     if (!run || screen !== 'question') return;
     if (run.mode === 'exam') {
-      if (catchUp(true)) return;
+      if (examOver()) return;
       run.answers[run.index] = index;
       state.exam.answers[run.questions[run.index].id] = index;
       save();
@@ -2244,6 +2244,13 @@
     else run.expired = true;
   }
 
+  // Before anything is done in the exam: true when its time ran out meanwhile, or another tab closed it.
+  function examOver() {
+    if (!run.expired) return catchUp(true);
+    submitExam(true);
+    return true;
+  }
+
   // Handed in, or left on purpose. The caller saves.
   function closeExam() {
     state.examClosed = run.started;
@@ -2314,7 +2321,7 @@
 
   function examMove(step) {
     const target = run.index + step;
-    if (target < 0 || target >= run.questions.length || catchUp(true)) return;
+    if (target < 0 || target >= run.questions.length || examOver()) return;
     run.index = target;
     state.exam.at = run.questions[target].id;
     save();
@@ -2322,7 +2329,7 @@
   }
 
   function askSubmitExam() {
-    if (catchUp(true)) return;
+    if (examOver()) return;
     const missing = run.questions.length - answeredCount();
     if (!missing) {
       submitExam(false);
