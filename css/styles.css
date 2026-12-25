@@ -489,44 +489,31 @@ b { font-weight: 700; }
 .segments > span.is-current { background: var(--ink); }
 .segments > span.is-wrong { background: var(--danger); }
 
-/* ---------- Timer strip ---------- */
+/* ---------- Clocks ---------- */
 
+/* A station question's clock (time mode): one thin row. */
 .strip {
   background: var(--panel);
   color: var(--panel-text);
-  border-radius: 14px;
-  padding: 12px 14px;
+  border-radius: 12px;
+  padding: 5px 14px;
   display: flex;
   align-items: center;
   gap: 12px;
 }
-.strip-icon {
-  width: 40px;
-  height: 40px;
-  flex: none;
-  border-radius: 10px;
-  background: var(--panel-2);
-  color: var(--green);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-.strip-mid { display: flex; flex-direction: column; gap: 7px; flex: 1; min-width: 0; }
-.strip-text { font-size: 14px; font-weight: 600; }
-.bar { height: 6px; border-radius: 999px; background: var(--panel-3); overflow: hidden; display: block; }
+.strip-label { font-size: 12.5px; font-weight: 600; color: var(--panel-label); }
+.bar { flex: 1; min-width: 0; height: 6px; border-radius: 999px; background: var(--panel-3); overflow: hidden; display: block; }
 .bar-fill { display: block; height: 100%; width: 100%; border-radius: 999px; background: var(--hazard); transition: width 0.25s linear; }
-.strip-time { display: flex; flex-direction: column; align-items: center; flex: none; }
-.strip-label { font-size: 11px; font-weight: 600; color: var(--panel-label); }
-.strip-clock { font-family: var(--mono); font-weight: 700; font-size: 20px; color: var(--hazard); line-height: 1.15; }
-/* Exam without time mode: answered count only, no clock. */
-.strip--calm { background: var(--surface); color: var(--ink); box-shadow: var(--shadow-card); padding: 10px 14px; }
-.strip--calm .strip-icon { background: var(--tint); color: var(--primary); }
-.strip--calm .bar { background: var(--border); }
-.strip--calm .bar-fill { background: var(--primary); }
-.strip.is-urgent .bar-fill { background: var(--danger-on-dark); }
-.strip.is-urgent .strip-clock { color: var(--danger-on-dark); animation: urgent 0.9s ease-in-out infinite; }
+.strip-clock { font-family: var(--mono); font-weight: 700; font-size: 18px; color: var(--hazard); line-height: 1.2; }
+/* The mock exam's clock: in the top bar, above "שאלה 3 מתוך 20". */
+.exam-clock { background: var(--panel); border-radius: 999px; padding: 0 12px; }
+.is-urgent .bar-fill { background: var(--danger-on-dark); }
+.is-urgent .strip-clock { color: var(--danger-on-dark); }
+/* The box pulses, never the digits: they stay readable in the last seconds. */
+.strip.is-urgent,
+.exam-clock.is-urgent { animation: urgent 0.9s ease-in-out infinite; }
 @keyframes urgent {
-  50% { opacity: 0.45; }
+  50% { background-color: #4A1D24; }
 }
 
 /* ---------- Question card ---------- */
@@ -543,8 +530,7 @@ b { font-weight: 700; }
 .card-title { font-weight: 800; font-size: 17px; }
 
 .qcard { padding: 14px 12px 12px; }
-.qcard-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
-.qcard-log { font-size: 12.5px; font-weight: 600; color: var(--muted); }
+.qcard-head { display: flex; align-items: center; justify-content: space-between; gap: 6px 8px; flex-wrap: wrap; }
 .qcard-chips { display: flex; gap: 6px; flex-wrap: wrap; }
 .chip {
   display: inline-flex;
@@ -564,8 +550,9 @@ b { font-weight: 700; }
 .chip--wrong { background: var(--danger-soft); color: var(--danger); }
 .bolt { fill: #C25A00; }
 
-.qtitle { font-weight: 800; font-size: 27px; line-height: 1.05; }
-.qtitle.qtitle--long { font-size: 21px; line-height: 1.3; }
+/* The same words on almost every question, so it leads without taking the room of the code and the answers. */
+.qtitle { font-weight: 800; font-size: 18px; line-height: 1.3; min-width: 0; }
+.qtitle--long { flex: 1 1 9em; } /* wraps beside the chips; they move under it when it would get narrower than this */
 .qtitle code[dir="ltr"] { font-size: 0.8em; }
 .explain-prompt { font-weight: 700; font-size: 16px; line-height: 1.35; }
 .qcontext { font-size: 14px; line-height: 1.4; color: var(--ink-2); }
@@ -574,11 +561,12 @@ b { font-weight: 700; }
 .qcontext + .qgoal { margin-top: -6px; }
 
 .code {
+  container-type: inline-size;
   background: var(--panel);
   color: #E1E8F0;
   border-radius: 10px;
   padding: 12px;
-  font-size: 13px;
+  font-size: var(--code-min, 13px);
   line-height: 1.6;
   white-space: pre-wrap; /* a long line wraps (see .ln): students never have to swipe sideways to see code */
   overflow-wrap: break-word;
@@ -586,7 +574,9 @@ b { font-weight: 700; }
   overflow-x: auto; /* only a safety net: nothing should need it */
   -webkit-overflow-scrolling: touch;
 }
-.code code { font-family: inherit; }
+/* Between 13 and 15px: the largest size that keeps the longest line (--cols characters) whole. A character of
+   JetBrains Mono is 0.6em wide. */
+.code code { font-family: inherit; font-size: clamp(var(--code-min, 13px), 100cqi / (var(--cols, 99) * 0.602), var(--code-max, 15px)); }
 /* One code line (lineBlocks() in app.js). When it wraps, the rest of it hangs further in than the line's
    own indentation (--hang), like R's continuation lines, so wrapped text never looks like a new line. */
 .ln {
@@ -678,6 +668,18 @@ b { font-weight: 700; }
 }
 .is-right .option-mark { color: var(--primary); }
 .is-wrong .option-mark { color: var(--danger); }
+
+/* Short screens (a phone with the browser's bars showing): less air around a question, so the answers are on the
+   screen together with the code. Everything stays at least 44px to touch. */
+@media (max-height: 760px) {
+  .screen--question { gap: 9px; padding-top: max(10px, env(safe-area-inset-top)); }
+  .screen--question .qcard { padding: 10px 12px; gap: 7px; }
+  .screen--question .code--tall { --code-max: 13px; } /* a long listing needs the room for its answers */
+  .screen--question .options { gap: 6px; }
+  .screen--question .option { min-height: 46px; padding-block: 5px; }
+  .screen--question .actions { padding-top: 10px; padding-bottom: max(12px, env(safe-area-inset-bottom)); }
+  .screen--question .actions .btn { min-height: 48px; }
+}
 
 /* ---------- Station story ---------- */
 
@@ -1394,16 +1396,13 @@ code.rr-code {
   .screen--home { padding-left: 14px; padding-right: 14px; }
   .brand-sub { font-size: 11.5px; }
   .home-tools { gap: 4px; }
-  .qtitle { font-size: 24px; }
   .hero-title { font-size: 25px; }
   .hero--fail .hero-title { font-size: 24px; }
   .topbar-main { font-size: 17px; }
-  .strip { padding: 10px 12px; gap: 10px; }
-  .strip-icon { width: 34px; height: 34px; }
   .cases { font-size: 19px; }
   .btn--primary { font-size: 16px; }
   .score { font-size: 56px; }
-  .code { font-size: 12px; padding: 10px; }
+  .code { --code-min: 12px; padding: 10px; }
   .vec { column-gap: 3px; }
   .vcell { min-width: 36px; padding: 0 3px; font-size: 13px; }
 }

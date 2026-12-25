@@ -1004,8 +1004,11 @@
   }
   const codeRows = (code) => code.split('\n').map((line) => ({ text: line, html: highlight(line) }));
 
+  // --cols: the longest line, so the code is as large as fits without wrapping it (see .code in styles.css).
   function codeBlock(code) {
-    return `<pre class="code" dir="ltr" tabindex="0" aria-label="קוד R"><code>${lineBlocks(codeRows(code))}</code></pre>`;
+    const lines = code.split('\n');
+    const cols = Math.max(1, ...lines.map((l) => l.length));
+    return `<pre class="code${lines.length > 5 ? ' code--tall' : ''}" dir="ltr" tabindex="0" aria-label="קוד R" style="--cols:${cols}"><code>${lineBlocks(codeRows(code))}</code></pre>`;
   }
 
   // The start of the code's last top-level statement (a block like `if (...) {` gets " …").
@@ -1177,39 +1180,26 @@
     return `<div class="segments${total > 20 ? ' segments--dense' : ''}" aria-hidden="true" style="grid-template-columns: repeat(${total}, minmax(0, 1fr))">${html}</div>`;
   }
 
-  function timerStrip(text, label) {
+  // The clock of a station question: one thin row, so the answers fit on the screen under it.
+  function timerStrip(label) {
     return `<div class="strip" id="strip">
-        <span class="strip-icon">${icon('flask', 24)}</span>
-        <div class="strip-mid">
-          <span class="strip-text" id="strip-text">${esc(text)}</span>
-          <span class="bar"><span class="bar-fill" id="timer-bar"></span></span>
-        </div>
-        <div class="strip-time">
-          <span class="strip-label">${esc(label)}</span>
-          <span class="strip-clock" id="timer-clock" dir="ltr" role="timer">0:00</span>
-        </div>
+        <span class="strip-label">${esc(label)}</span>
+        <span class="bar"><span class="bar-fill" id="timer-bar"></span></span>
+        <span class="strip-clock" id="timer-clock" dir="ltr" role="timer">0:00</span>
       </div>`;
   }
 
-  // The exam without time mode: a calm strip with how many questions are answered, no clock.
-  function progressStrip(answered, total) {
-    return `<div class="strip strip--calm" id="strip">
-        <span class="strip-icon">${icon('flask', 24)}</span>
-        <div class="strip-mid">
-          <span class="strip-text" id="strip-text">עניתם על ${answered} מתוך ${total}</span>
-          <span class="bar"><span class="bar-fill" id="answered-bar" style="width:${(100 * answered) / total}%"></span></span>
-        </div>
-      </div>`;
-  }
+  // The exam's clock sits in the top bar and takes no row of its own.
+  const EXAM_CLOCK = '<span class="exam-clock" id="strip"><span class="sr-only">זמן למבחן</span><span class="strip-clock" id="timer-clock" dir="ltr" role="timer">0:00</span></span>';
 
   function updateStrip(secondsLeft) {
     if (!run || !run.timer) return;
     const bar = document.getElementById('timer-bar');
     const clockEl = document.getElementById('timer-clock');
     const strip = document.getElementById('strip');
-    if (!bar || !clockEl) return;
+    if (!strip || !clockEl) return;
     const urgentAt = run.mode === 'exam' ? 60 : 10;
-    bar.style.width = `${clamp((100 * secondsLeft) / run.timer.total, 0, 100)}%`;
+    if (bar) bar.style.width = `${clamp((100 * secondsLeft) / run.timer.total, 0, 100)}%`;
     clockEl.textContent = clock(secondsLeft);
     strip.classList.toggle('is-urgent', secondsLeft <= urgentAt);
     if (secondsLeft <= urgentAt && secondsLeft > 0 && !run.warned) {
@@ -1246,13 +1236,12 @@
     }).join('')}</ul>`;
   }
 
-  function questionCard(q, logLabel, chips) {
+  function questionCard(q, chips) {
     return `<section class="card qcard">
         <div class="qcard-head">
-          <span class="qcard-log">${esc(logLabel)}</span>
+          <h1 class="qtitle${q.prompt.length > 20 ? ' qtitle--long' : ''}">${fmt(q.prompt)}</h1>
           <span class="qcard-chips">${chips}</span>
         </div>
-        <h1 class="qtitle${q.prompt.length > 20 ? ' qtitle--long' : ''}">${fmt(q.prompt)}</h1>
         ${storyLines(q)}
         ${codeBlock(q.code)}
       </section>`;
@@ -1275,10 +1264,11 @@
       </section>`;
   }
 
-  function topbar(kicker, title, closeIcon, closeLabel, end) {
+  // `clockHtml`: a clock instead of the kicker.
+  function topbar(kicker, title, closeIcon, closeLabel, end, clockHtml) {
     return `<header class="topbar">
         <button type="button" class="icon-btn" data-action="exit" aria-label="${esc(closeLabel)}">${icon(closeIcon, 20, 2.4)}</button>
-        <div class="topbar-title"><span class="kicker">${esc(kicker)}</span><span class="topbar-main">${esc(title)}</span></div>
+        <div class="topbar-title">${clockHtml || `<span class="kicker">${esc(kicker)}</span>`}<span class="topbar-main">${esc(title)}</span></div>
         <div class="topbar-end">${end || ''}</div>
       </header>`;
   }
@@ -1861,14 +1851,13 @@
     }
     const useTimer = run.mode === 'station' && state.timeMode;
     const chips = levelChip(q.level) + (state.streak >= 2 ? `<span class="chip chip--streak">${BOLT}${state.streak} ברצף</span>` : '');
-    const logLabel = run.mode === 'review' ? `ניקוי דגימות · ${pad2(run.index + 1)}` : `יומן מעבדה · ניסוי ${pad2(run.index + 1)}`;
     const closeLabel = run.mode === 'review' ? 'חזרה למעבדה' : 'יציאה מהתחנה';
 
     show('question', `<div class="screen screen--question">
         ${runHeader('chevronBack', closeLabel)}
         ${run.mode === 'station' ? stationSegments(run.index) : segments(run.questions.length, run.index, (i) => i < run.index)}
-        ${useTimer ? timerStrip('הניסוי מחכה לתשובה שלכם', 'הדגימה מתקלקלת') : ''}
-        ${questionCard(q, logLabel, chips)}
+        ${useTimer ? timerStrip('הדגימה מתקלקלת') : ''}
+        ${questionCard(q, chips)}
         ${optionsList(q, run.selected)}
         <div class="actions actions--row">
           ${run.mode === 'station' && run.index > 0 ? `<button type="button" class="btn btn--ghost btn--icon" data-action="past" data-index="${run.index - 1}" aria-label="לניסוי הקודם">${icon('arrowBack', 20, 2.4)}</button>` : ''}
@@ -1906,7 +1895,7 @@
     show('past', `<div class="screen screen--past">
         ${topbar(run.station.name, `ניסוי ${i + 1} מתוך ${run.questions.length}`, 'close', 'חזרה לתחנות', runLives())}
         ${stationSegments(i)}
-        ${questionCard(q, `יומן מעבדה · ניסוי ${pad2(i + 1)}`, levelChip(q.level) + verdict)}
+        ${questionCard(q, levelChip(q.level) + verdict)}
         ${staticOptions(q, r.chosen)}
         ${bugCard(q, r.right)}
         ${stepsFull(q)}
@@ -2296,10 +2285,9 @@
     const last = run.index === n - 1;
     const submitSmall = '<button type="button" class="btn btn--small" data-action="exam-submit">הגשה</button>';
     show('question', `<div class="screen screen--question screen--exam">
-        ${topbar('מכינים את התרופה', `שאלה ${run.index + 1} מתוך ${n}`, 'close', 'יציאה מהמבחן', submitSmall)}
-        <div id="exam-segments">${segments(n, run.index, (i) => run.answers[i] != null)}</div>
-        ${run.timer ? timerStrip(`עניתם על ${answeredCount()} מתוך ${n}`, 'זמן למבחן') : progressStrip(answeredCount(), n)}
-        ${questionCard(q, `מבחן דמה · שאלה ${pad2(run.index + 1)}`, levelChip(q.level))}
+        ${topbar('מכינים את התרופה', `שאלה ${run.index + 1} מתוך ${n}`, 'close', 'יציאה מהמבחן', submitSmall, run.timer && EXAM_CLOCK)}
+        <div id="exam-progress">${examProgress()}</div>
+        ${questionCard(q, levelChip(q.level))}
         ${optionsList(q, run.answers[run.index])}
         <div class="actions actions--row">
           <button type="button" class="btn btn--ghost" data-action="exam-prev" ${run.index === 0 ? 'disabled' : ''}>${icon('arrowBack', 20, 2.4)}הקודמת</button>
@@ -2311,16 +2299,16 @@
     if (run.timer) updateStrip(run.timer.left());
   }
 
+  // One segment per question, purple once it is answered. A screen reader gets the count.
+  function examProgress() {
+    const n = run.questions.length;
+    return `${segments(n, run.index, (i) => run.answers[i] != null)}<span class="sr-only">עניתם על ${answeredCount()} מתוך ${n}</span>`;
+  }
+
   // The marked option and the progress, after an answer here or in another tab.
   function showExamAnswers() {
-    const n = run.questions.length;
     markOption(run.answers[run.index]);
-    const text = document.getElementById('strip-text');
-    if (text) text.textContent = `עניתם על ${answeredCount()} מתוך ${n}`;
-    const bar = document.getElementById('answered-bar');
-    if (bar) bar.style.width = `${(100 * answeredCount()) / n}%`;
-    const seg = document.getElementById('exam-segments');
-    if (seg) seg.innerHTML = segments(n, run.index, (i) => run.answers[i] != null);
+    document.getElementById('exam-progress').innerHTML = examProgress();
   }
 
   function examMove(step) {
