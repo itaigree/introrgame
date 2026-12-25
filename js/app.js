@@ -1423,24 +1423,23 @@
       </button></li>`;
   }
 
-  function examSub(n) {
+  // `exam`: the open one, which goes on as it started whatever the setting says now.
+  function examSub(n, exam) {
     if (!n) return 'מבחן דמה · בקרוב';
-    return `מבחן דמה · ${n} שאלות${state.examTimed ? ' · על זמן' : ''}`;
+    return `מבחן דמה · ${n} שאלות${(exam ? state.exam.endsAt : state.examTimed) ? ' · על זמן' : ''}`;
   }
 
-  // The open exam's line in its row: where it stopped, and its clock (see tickExamRow).
+  // The open exam's line in its row: where it stopped. Its clock is on the big button, which is always on the screen.
   function examRunLine(exam) {
     if (!exam) return '';
-    const left = examLeft(state.exam);
-    const text = !left ? 'הזמן נגמר'
-      : `באמצע: שאלה ${exam.index + 1} מתוך ${exam.questions.length}${left < Infinity ? `, <span class="st-left">נשארו <bdi dir="ltr" id="exam-left">${clock(left)}</bdi></span>` : ''}`;
+    const text = examLeft(state.exam) ? `באמצע: שאלה ${exam.index + 1} מתוך ${exam.questions.length}` : 'הזמן נגמר';
     return `<span class="st-run">${text}</span>`;
   }
 
   function examRow() {
     const unlocked = examUnlocked();
-    const n = examSize();
-    const sub = examSub(n);
+    const exam = examInProgress();
+    const sub = examSub(exam ? exam.questions.length : examSize(), exam);
     const end = unlocked
       ? (state.examBest != null
         ? `<span class="st-end"><span class="st-best" dir="ltr"><span class="sr-only">השיא שלכם </span>${state.examBest}%</span>${icon('chevronFwd', 18, 2.4)}</span>`
@@ -1448,7 +1447,7 @@
       : `<span class="st-end">${icon('lock', 18)}<span class="sr-only">נעול</span></span>`;
     return `<li><button type="button" class="station station--exam${unlocked ? '' : ' is-locked'}" ${unlocked ? 'data-action="exam"' : 'aria-disabled="true" data-action="locked" data-message="סיימו קודם את כל התחנות"'}>
         <span class="st-icon">${icon('flask', 20, 2.2)}</span>
-        <span class="st-text"><span class="st-name">מכינים את התרופה</span><span class="st-topic">${sub}</span>${examRunLine(examInProgress())}</span>
+        <span class="st-text"><span class="st-name">מכינים את התרופה</span><span class="st-topic">${sub}</span>${examRunLine(exam)}</span>
         ${end}
       </button></li>`;
   }
@@ -1457,8 +1456,11 @@
     // An open exam comes first: its clock is running.
     const exam = examInProgress();
     if (exam) {
-      const label = examLeft(state.exam) ? `ממשיכים במבחן הדמה, שאלה ${exam.index + 1}` : 'לתוצאות המבחן';
-      return `<button type="button" class="btn btn--primary btn--big" data-action="exam">${label}${icon('arrowFwd', 20, 2.4)}</button>`;
+      const left = examLeft(state.exam);
+      const label = left ? `ממשיכים במבחן הדמה, שאלה ${exam.index + 1}` : 'לתוצאות המבחן';
+      // (See tickExamClock.)
+      const time = left && left < Infinity ? `<span class="btn-sub">נשארו <bdi dir="ltr" id="exam-left">${clock(left)}</bdi></span>` : '';
+      return `<button type="button" class="btn btn--primary btn--big" data-action="exam"><span class="btn-text">${label}${time}</span>${icon('arrowFwd', 20, 2.4)}</button>`;
     }
     const current = currentStationIndex();
     if (current >= 0) {
@@ -1606,25 +1608,35 @@
         ${cta ? `<div class="actions">${cta}</div>` : ''}
       </div>`, focus);
     window.clearInterval(homeClock);
-    if (document.getElementById('exam-left')) homeClock = window.setInterval(tickExamRow, 1000);
+    if (document.getElementById('exam-left')) homeClock = window.setInterval(tickExamClock, 1000);
   }
 
-  // Draws the home screen again in place.
+  // Draws the home screen again in place: the scroll and the focused button stay where they were.
   function redrawHome() {
     const y = window.scrollY;
+    const inBar = (b) => !!b.closest('.actions');
+    const was = app.contains(document.activeElement) && document.activeElement.dataset.action ? document.activeElement : null;
     renderHome(false);
     window.scrollTo(0, y);
+    if (!was) return;
+    // The big button stays the big button, also when it now leads somewhere else.
+    const same = [...app.querySelectorAll('[data-action]')].find((b) => inBar(b) === inBar(was) &&
+      (inBar(was) || ['action', 'id', 'message'].every((k) => b.dataset[k] === was.dataset[k])));
+    if (same) same.focus({ preventScroll: true });
   }
 
   // The clock of an open exam keeps running on the home screen. When it runs out, the big button leads to the result:
   // the exam isn't handed in from here, because the student may be in it in another window.
   let homeClock = 0;
-  function tickExamRow() {
+  function tickExamClock() {
     const el = document.getElementById('exam-left');
     const left = el && state.exam ? examLeft(state.exam) : 0;
     if (left) el.textContent = clock(left);
     else if (!el) window.clearInterval(homeClock);
-    else if (!sheet) redrawHome();
+    else if (!sheet) {
+      redrawHome();
+      announce('הזמן של מבחן הדמה נגמר.');
+    }
   }
 
   /* ================================================================
@@ -2630,7 +2642,7 @@
           <li>רוצים שעון גם בתחנות? הפעילו את "מצב זמן בתחנות": לכל שאלה יש שעון, ושאלה שהזמן שלה נגמר נחשבת טעות.</li>
         </ul>
         <div class="setting">
-          <span class="setting-text"><span class="setting-name" id="exam-timed-name">מבחן הדמה על זמן</span><span class="setting-sub" id="exam-timed-sub">${examMinutes()} דקות ל-${examSize()} שאלות, כמו במבחן</span></span>
+          <span class="setting-text"><span class="setting-name" id="exam-timed-name">מבחן הדמה על זמן</span><span class="setting-sub" id="exam-timed-sub">${examMinutes()} דקות ל-${examSize()} שאלות, כמו במבחן${examInProgress() ? '. המבחן שכבר התחלתם ימשיך כמו שהתחיל' : ''}</span></span>
           <button type="button" class="switch" role="switch" aria-checked="${state.examTimed}" aria-labelledby="exam-timed-name" aria-describedby="exam-timed-sub" data-action="exam-timed"><span class="switch-knob"></span></button>
         </div>
         <div class="setting">
@@ -2722,13 +2734,13 @@
 
   const examMinutes = () => Math.round((examSize() * CFG.examSecondsPerQuestion) / 60);
 
-  // "מבחן הדמה על זמן". It applies from the next exam.
+  // "מבחן הדמה על זמן". It applies from the next exam (the help sheet says so when one is open).
   function toggleExamTimed() {
     state.examTimed = !state.examTimed;
     save();
     document.querySelectorAll('[data-action="exam-timed"]').forEach((b) => b.setAttribute('aria-checked', String(state.examTimed)));
     const sub = app.querySelector('.station--exam .st-topic');
-    if (sub) sub.textContent = examSub(examSize());
+    if (sub && !examInProgress()) sub.textContent = examSub(examSize());
     play('select');
     announce(state.examTimed ? `מבחן הדמה על זמן: ${examMinutes()} דקות.` : 'מבחן הדמה בלי שעון.');
   }

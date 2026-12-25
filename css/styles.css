@@ -87,6 +87,9 @@ pre { margin: 0; }
   outline: 3px solid var(--primary);
   outline-offset: 2px;
 }
+/* On the dark panels the purple ring is too dim. */
+.hero .code:focus-visible,
+.tbl-wrap--dark:focus-visible { outline-color: var(--hazard); }
 [tabindex="-1"]:focus { outline: none; }
 
 .sr-only {
@@ -170,6 +173,8 @@ pre { margin: 0; }
 .btn:active:not(:disabled) { transform: translateY(1px); }
 .btn--grow { flex: 1 1 0; min-width: 0; }
 .btn--big { min-height: 54px; width: 100%; font-size: 17px; }
+.btn-text { display: flex; flex-direction: column; gap: 1px; }
+.btn-sub { font-size: 13px; font-weight: 500; }
 .btn--icon { width: 52px; padding: 0; flex: none; }
 .btn--primary {
   background: var(--primary);
@@ -445,7 +450,6 @@ b { font-weight: 700; }
 .station--exam .st-name { font-weight: 700; }
 .station--exam .st-topic { color: #B9C5D2; }
 .station--exam .st-run { color: var(--hazard); }
-.st-left { white-space: nowrap; }
 .station--exam .st-end,
 .station--exam.is-locked .st-end,
 .station--exam .st-best { color: #B9C5D2; }
@@ -750,6 +754,10 @@ b { font-weight: 700; }
 .hero-caption { font-size: 13.5px; color: #C5D0DC; display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .hero-caption b { color: #FFFFFF; }
 .hero .code { background: var(--panel-deep); }
+/* As wide as on the question, so a line that was whole there stays whole next to its explanation. */
+.hero .code,
+.hero-visual,
+.code-card .code { margin-inline: -2px; }
 /* After an answer, a long listing leaves room for the explanation under it. */
 .hero .code--tall,
 .code-card .code--tall { --code-max: 13px; }

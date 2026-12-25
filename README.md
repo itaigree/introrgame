@@ -87,10 +87,10 @@ block the counter too, so the real number of visits is a bit higher.
   fixing this exam's mistakes. The trophy is only for beating an earlier score.
 - **A mock exam that was started is saved** from its first question, after every choice and every step between
   questions. After a reload, a closed tab or a page the phone's browser dropped, the home screen offers it before
-  anything else ("ממשיכים במבחן הדמה, שאלה 12"): the same questions, the answers given so far, and the clock, which kept
-  running meanwhile. If the time ran out while the page was closed, the exam is handed in on the next visit (unless
-  nothing was answered: then it is dropped). Leaving the exam on purpose, with its X or the back button, still drops
-  it, after asking. A new round doesn't touch it.
+  anything else ("ממשיכים במבחן הדמה, שאלה 12", with the time left): the same questions, the answers given so far, and
+  the clock, which kept running meanwhile. If the time ran out while the page was closed, the exam is handed in on the
+  next visit (unless nothing was answered: then it is dropped). Leaving the exam on purpose, with its X or the back
+  button, still drops it, after asking. A new round doesn't touch it.
 - **"מצב זמן בתחנות"** (off by default, in the menu) adds a countdown to every station question.
 - **"נסו ב-R"** runs the question's code in a real R inside the browser (webR). Code that is still running after 10 seconds
   (a loop that never ends) is stopped. If it can't load, students can copy the
