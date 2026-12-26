@@ -85,12 +85,17 @@ block the counter too, so the real number of visits is a bit higher.
 - **The exam's result says what to practise:** the score in each topic, weakest first (each row opens its station),
   and then the mistakes under their topics, with the right answers folded away. The main button goes straight to
   fixing this exam's mistakes. The trophy is only for beating an earlier score.
-- **A mock exam that was started is saved** from its first question, after every choice and every step between
-  questions. After a reload, a closed tab or a page the phone's browser dropped, the home screen offers it before
-  anything else ("ממשיכים במבחן הדמה, שאלה 12", with the time left): the same questions, the answers given so far, and
-  the clock, which kept running meanwhile. If the time ran out while the page was closed, the exam is handed in on the
-  next visit (unless nothing was answered: then it is dropped). Leaving the exam on purpose, with its X or the back
-  button, still drops it, after asking. A new round doesn't touch it.
+- **A mock exam that was started stays open until it is handed in.** It is saved from its first question, after every
+  choice and every step between questions. After leaving it (its X or the back button), a reload, a closed tab or a page
+  the phone's browser dropped, the home screen offers it before anything else ("ממשיכים במבחן הדמה, שאלה 12", with the
+  time left): the same questions, the answers given so far, and the clock, which kept running meanwhile. The stations
+  and the contaminated samples can be practised in between, and a new round doesn't touch the exam.
+- **Leaving the exam asks first,** and says how much time is left when there is a clock. The same question has a small
+  button that deletes the exam and its answers for good, after asking once more, for students who want a new one. If
+  nothing was answered yet there is nothing to keep: leaving drops the exam, with or without a clock.
+- **If the time runs out while the student is elsewhere in the game,** nothing is interrupted: the big button on the home
+  screen then leads to the result ("לתוצאות המבחן"), and the exam is handed in when it is tapped. If it ran out while the
+  page was closed, the exam is handed in on the next visit (unless nothing was answered: then it is dropped).
 - **"מצב זמן בתחנות"** (off by default, in the menu) adds a countdown to every station question.
 - **"נסו ב-R"** runs the question's code in a real R inside the browser (webR). Code that is still running after 10 seconds
   (a loop that never ends) is stopped. If it can't load, students can copy the
