@@ -58,18 +58,22 @@ block the counter too, so the real number of visits is a bit higher.
   station again brings new questions. A run starts with 3 samples (lives).
 - **A run is saved from its first question and after every answer:** leaving and coming back continues from the next
   question, and the arrow buttons go back to the questions already answered (read-only: the code, the answer given,
-  the explanation). When the run is over (all 9 answered, or no samples left) the station opens its summary
+  the explanation). On the home screen, a station left in the middle says so in its row ("באמצע: ניסוי 4 מתוך 9"), and
+  the big button continues the one played last. With no run open, it leads to the first station that isn't completed
+  yet. When the run is over (all 9 answered, or no samples left) the station opens its summary
   ("מה עשיתם בתחנה", each row opens the question) and **"שאלות חדשות"** starts a new run. A new round drops the
   saved runs.
 - **Two open tabs share one run:** a tab that was left behind (the other one answered, started a new round or reset
-  the progress) continues from what is saved, and doesn't write its older copy over it.
+  the progress) continues from what is saved, and doesn't write its older copy over it. The mock exam works the same
+  way: both tabs answer the same exam, and it is counted once.
 - **What the story wants:** under the story, every question says what the people in it want to find out
   ("רוצים לדעת כמה ..."). Usually the code does exactly that, so the story shows what R is for. In 36 of the 203
   questions the code has a **hidden bug** and does something else (for example `week1 + week2 / 2` for an average).
   After answering, a card explains the bug and the fix ("באג נסתר בקוד", or "תפסתם את הבאג!" when the answer was
   right). The answers themselves are what R really prints, as always.
-- A wrong answer costs a sample and shows a step-by-step explanation of what R did, plus why that specific wrong
-  answer is tempting. **"הצגת השאלה שוב"** shows the code and the 4 options again, read-only.
+- After an answer the code stays on the screen, above its explanation. A wrong answer costs a sample and shows a
+  step-by-step explanation of what R did, plus why that specific wrong answer is tempting. **"הצגת השאלה שוב"** shows
+  the whole question with the 4 options again, read-only.
 - **The cure %** grows with right answers and reaches 100% when every station has been completed. Then
   **"מתחילים מחדש עם שאלות חדשות"** starts a new round: the stations and the cure start over, and each station
   brings questions the student hasn't seen yet. What they solved, their mistakes and their exam record are kept.
@@ -78,6 +82,15 @@ block the counter too, so the real number of visits is a bit higher.
 - **"מכינים את התרופה"** is a mock exam with questions from all stations, easy to hard within each topic, and no
   feedback until the end, like the real exam. It is timed by default (90 seconds a question); students can turn the
   clock off in the menu (⋯).
+- **The exam's result says what to practise:** the score in each topic, weakest first (each row opens its station),
+  and then the mistakes under their topics, with the right answers folded away. The main button goes straight to
+  fixing this exam's mistakes. The trophy is only for beating an earlier score.
+- **A mock exam that was started is saved** from its first question, after every choice and every step between
+  questions. After a reload, a closed tab or a page the phone's browser dropped, the home screen offers it before
+  anything else ("ממשיכים במבחן הדמה, שאלה 12", with the time left): the same questions, the answers given so far, and
+  the clock, which kept running meanwhile. If the time ran out while the page was closed, the exam is handed in on the
+  next visit (unless nothing was answered: then it is dropped). Leaving the exam on purpose, with its X or the back
+  button, still drops it, after asking. A new round doesn't touch it.
 - **"מצב זמן בתחנות"** (off by default, in the menu) adds a countdown to every station question.
 - **"נסו ב-R"** runs the question's code in a real R inside the browser (webR). Code that is still running after 10 seconds
   (a loop that never ends) is stopped. If it can't load, students can copy the
@@ -99,7 +112,8 @@ block the counter too, so the real number of visits is a bit higher.
 
 Removing a question or changing its `id` is safe while students are playing: in a run that was already started, a
 question they hadn't reached yet is replaced by another one from the same station (as long as the station still has
-spare questions at the levels a run draws). After adding a station, students who
+spare questions at the levels a run draws). A mock exam that is open meanwhile goes on without the question that is
+gone, and is graded on the rest. After adding a station, students who
 already saw the victory screen see it again once they complete the new station.
 
 Stations (and whether they open one after the other), lives, how many questions a run draws, time mode and the
