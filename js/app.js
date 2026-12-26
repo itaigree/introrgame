@@ -879,7 +879,7 @@
     renderHome(focus);
   }
 
-  // Leaving a run: only the exam asks first, because its clock keeps running. Both are saved after every answer.
+  // Leaving a run: only the exam asks first (its clock keeps running). Both are saved after every answer.
   function requestExit() {
     if (run && !run.ended && run.mode === 'exam') {
       askLeaveExam();
