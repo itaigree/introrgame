@@ -665,6 +665,9 @@
     return { mode: 'exam', started: saved.started, epoch: state.epoch, questions, answers, index: Math.min(before, questions.length - 1), results: [], timer: null };
   }
 
+  // Practice shows the right answers, so it keeps these for when nothing else is left (see also examQuestions).
+  const openExamQuestions = () => (examInProgress() || { questions: [] }).questions;
+
   /* ================================================================
    * Recording answers
    * ================================================================ */
@@ -1823,16 +1826,20 @@
 
   // A station run: per level (easy → hard) up to questionsPerRun questions, in random order, but questions
   // never seen before come first, then ones not answered right yet, so a replay (or a new round) brings new ones.
+  // The open exam's questions come last.
   function runQuestions(qs) {
-    const freshness = (q) => (state.mastered[q.id] ? 2 : state.attempts[q.id] ? 1 : 0);
+    const inExam = openExamQuestions();
+    const freshness = (q) => (inExam.includes(q) ? 3 : state.mastered[q.id] ? 2 : state.attempts[q.id] ? 1 : 0);
     return [1, 2, 3].flatMap((level) => shuffle(qs.filter((q) => q.level === level))
       .sort((a, b) => freshness(a) - freshness(b))
       .slice(0, CFG.perRun[level]));
   }
 
   // `list`: only these questions (the mistakes of one exam). Without it, everything that waits for a review.
+  // The open exam's questions come last.
   function startReview(list) {
-    const qs = list || openMistakes();
+    const inExam = openExamQuestions();
+    const qs = (list || openMistakes()).sort((a, b) => inExam.includes(a) - inExam.includes(b));
     if (!qs.length) return;
     run = { mode: 'review', questions: qs, index: 0, results: [] };
     showQuestion();
@@ -2327,10 +2334,13 @@
 
   // Like the real exam: questions from every station, in station (lesson) order, easy → hard
   // within a station. Stations take turns (in random order) so all of them are represented, and
-  // each station's turns go round its levels, so it gives an easy, a medium and a hard one.
+  // each station's turns go round its levels, so it gives an easy, a medium and a hard one. Questions that still
+  // wait in a saved station run come last: that run would show their answers while the exam is open.
   function examQuestions() {
+    const waiting = new Set(Object.values(state.stationRuns).flatMap((r) => r.qids.filter((id) => !r.answers[id])));
     const pools = shuffle(playableStations().map((st) => {
-      const byLevel = shuffle([1, 2, 3].map((level) => shuffle(stationQuestions(st.id).filter((q) => q.level === level))));
+      const byLevel = shuffle([1, 2, 3].map((level) => shuffle(stationQuestions(st.id).filter((q) => q.level === level))
+        .sort((a, b) => waiting.has(b.id) - waiting.has(a.id)))); // taken from the end
       const pool = [];
       while (byLevel.some((l) => l.length)) byLevel.forEach((l) => { if (l.length) pool.push(l.pop()); });
       return pool;

@@ -90,6 +90,9 @@ block the counter too, so the real number of visits is a bit higher.
   the phone's browser dropped, the home screen offers it before anything else ("ממשיכים במבחן הדמה, שאלה 12", with the
   time left): the same questions, the answers given so far, and the clock, which kept running meanwhile. The stations
   and the contaminated samples can be practised in between, and a new round doesn't touch the exam.
+- **Practice doesn't give the open exam away:** it shows the right answers, so until the exam is handed in or deleted
+  the stations draw its questions only when a level has no others, and the contaminated samples bring them last. In the
+  same way, a new exam draws questions that still wait in a station that was opened only when it has no others.
 - **Leaving the exam asks first,** and says how much time is left when there is a clock. The same question has a small
   button that deletes the exam and its answers for good, after asking once more, for students who want a new one. If
   nothing was answered yet there is nothing to keep: leaving drops the exam, with or without a clock.
