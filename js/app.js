@@ -267,7 +267,8 @@
       bestStreak: 0,
       examBest: null,
       // The mock exam that was started and not handed in yet, so a reload or a closed page doesn't lose it, or null.
-      // { started: tells exams apart, endsAt: when its time is up (0 = no clock), qids, answers: { id: option }, at: the question's id }
+      // { started: tells exams apart, endsAt: when its time is up (0 = no clock), qids, answers: { id: option }, at: the question's id,
+      //   wrongSince: [ids answered wrong in practice after they were answered here] }
       exam: null,
       examClosed: 0, // `started` of the last exam that was handed in or given up: an older copy of it never comes back
       victoryShown: false,
@@ -390,7 +391,8 @@
         if (Number.isInteger(a) && a >= 0 && a <= 3) answers[id] = a;
       });
     }
-    return { started, endsAt: count(e.endsAt, 0), qids, answers, at: qids.includes(e.at) ? e.at : qids[0] };
+    const wrongSince = Array.isArray(e.wrongSince) ? e.wrongSince.filter((id) => answers[id] != null) : [];
+    return { started, endsAt: count(e.endsAt, 0), qids, answers, at: qids.includes(e.at) ? e.at : qids[0], wrongSince };
   }
 
   /*
@@ -440,7 +442,8 @@
       const chosen = a.answers[id] !== was.answers[id] ? a.answers[id] : b.answers[id];
       if (chosen != null) answers[id] = chosen;
     });
-    return { started: b.started, endsAt: b.endsAt, qids: b.qids, answers, at: a.at !== was.at ? a.at : b.at };
+    const wrongSince = [...new Set(a.wrongSince.concat(b.wrongSince))];
+    return { started: b.started, endsAt: b.endsAt, qids: b.qids, answers, at: a.at !== was.at ? a.at : b.at, wrongSince };
   }
 
   function mergeStates(base, mine, theirs) {
@@ -710,6 +713,7 @@
       a.wrong++;
       if (countStreak) state.streak = 0;
       if (!state.mistakes.includes(q.id)) state.mistakes.push(q.id);
+      if (state.exam && state.exam.answers[q.id] != null) state.exam.wrongSince.push(q.id);
     }
     const cases = changeCases(right ? -amount : amount);
     return { cureBefore, cureAfter: curePct(), cases };
@@ -2247,7 +2251,7 @@
     const started = Math.max(Date.now(), state.examClosed + 1, state.exam ? state.exam.started + 1 : 0); // later than any before it, whatever the clock says
     // The exam clock is on unless the student turned "מבחן הדמה על זמן" off.
     const endsAt = state.examTimed ? Date.now() + qids.length * CFG.examSecondsPerQuestion * 1000 : 0;
-    state.exam = { started, endsAt, qids, answers: {}, at: qids[0] };
+    state.exam = { started, endsAt, qids, answers: {}, at: qids[0], wrongSince: [] };
     save();
     openExam(examInProgress());
   }
@@ -2428,9 +2432,12 @@
     if (sheet) closeSheet();
     run.ended = true;
     run.results = run.questions.map((q, i) => ({ q, chosen: run.answers[i], right: run.answers[i] === q.answer }));
+    // A mistake made in practice after the answer here is newer: it still waits, also when this answer was right.
+    const newer = state.mistakes.filter((id) => state.exam.wrongSince.includes(id));
     // Closed and counted in one save, so no reload or other tab can count it again.
     closeExam();
     run.results.forEach((r) => countAnswer(r.q, r.right, false));
+    state.mistakes = [...new Set(state.mistakes.concat(newer))];
     const right = run.results.filter((r) => r.right).length;
     const score = Math.round((100 * right) / run.results.length);
     const prevBest = state.examBest;

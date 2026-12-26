@@ -78,7 +78,8 @@ block the counter too, so the real number of visits is a bit higher.
   **"מתחילים מחדש עם שאלות חדשות"** starts a new round: the stations and the cure start over, and each station
   brings questions the student hasn't seen yet. What they solved, their mistakes and their exam record are kept.
 - Questions the students got wrong go to **"דגימות מזוהמות"** (review mode, no lives and no timer) until they
-  answer them right, there or anywhere else in the game.
+  answer them right, there or anywhere else in the game. An answer in the mock exam counts when the exam is handed in,
+  but it doesn't clear a mistake made in practice after it.
 - **"מכינים את התרופה"** is a mock exam with questions from all stations, easy to hard within each topic, and no
   feedback until the end, like the real exam. It is timed by default (90 seconds a question); students can turn the
   clock off in the menu (⋯).
