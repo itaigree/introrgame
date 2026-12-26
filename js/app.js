@@ -557,7 +557,10 @@
     if (state.exam && synced && !synced.state.exam) save();
     if (!changed) return;
     touchToday();
-    if (screen === 'home' && !sheet) redrawHome();
+    if (screen === 'home') {
+      if (sheet) homeStale = true;
+      else redrawHome();
+    }
     if (screen === 'question') catchUp(document.hasFocus());
   });
 
@@ -1539,8 +1542,11 @@
     toast(`סבב ${state.round} התחיל`);
   }
 
+  let homeStale = false; // another tab saved while a sheet was open over home: it is drawn again once the sheet closes
+
   function renderHome(focus) {
     run = null;
+    homeStale = false;
     const cure = curePct();
     const day = Math.max(1, state.daysPlayed.length);
     const delta = state.casesToday.date === todayKey() ? state.casesToday.delta : 0;
@@ -2592,6 +2598,7 @@
     app.inert = false;
     if (s.onClose) s.onClose();
     if (!replacing && s.returnFocus && document.contains(s.returnFocus)) s.returnFocus.focus({ preventScroll: true });
+    if (!replacing && homeStale) redrawHome();
     if (!replacing) releaseHistory();
   }
 
