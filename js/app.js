@@ -267,9 +267,10 @@
       bestStreak: 0,
       examBest: null,
       // The mock exam that was started and not handed in yet, so a reload or a closed page doesn't lose it, or null.
-      // { started: tells exams apart, endsAt: when its time is up (0 = no clock), qids, answers: { id: option }, at: the question's id }
+      // { started: tells exams apart, endsAt: when its time is up (0 = no clock), qids, answers: { id: option }, at: the question's id,
+      //   wrongSince: [ids answered wrong in practice after they were answered here] }
       exam: null,
-      examClosed: 0, // `started` of the last exam that was handed in or left: an older copy of it never comes back
+      examClosed: 0, // `started` of the last exam that was handed in or given up: an older copy of it never comes back
       victoryShown: false,
       sound: true,
       timeMode: CFG.timeModeDefault, // "מצב זמן": a countdown on every station question
@@ -390,7 +391,8 @@
         if (Number.isInteger(a) && a >= 0 && a <= 3) answers[id] = a;
       });
     }
-    return { started, endsAt: count(e.endsAt, 0), qids, answers, at: qids.includes(e.at) ? e.at : qids[0] };
+    const wrongSince = Array.isArray(e.wrongSince) ? e.wrongSince.filter((id) => answers[id] != null) : [];
+    return { started, endsAt: count(e.endsAt, 0), qids, answers, at: qids.includes(e.at) ? e.at : qids[0], wrongSince };
   }
 
   /*
@@ -440,7 +442,8 @@
       const chosen = a.answers[id] !== was.answers[id] ? a.answers[id] : b.answers[id];
       if (chosen != null) answers[id] = chosen;
     });
-    return { started: b.started, endsAt: b.endsAt, qids: b.qids, answers, at: a.at !== was.at ? a.at : b.at };
+    const wrongSince = [...new Set(a.wrongSince.concat(b.wrongSince))];
+    return { started: b.started, endsAt: b.endsAt, qids: b.qids, answers, at: a.at !== was.at ? a.at : b.at, wrongSince };
   }
 
   function mergeStates(base, mine, theirs) {
@@ -557,7 +560,10 @@
     if (state.exam && synced && !synced.state.exam) save();
     if (!changed) return;
     touchToday();
-    if (screen === 'home' && !sheet) redrawHome();
+    if (screen === 'home') {
+      if (sheet) homeStale = true;
+      else redrawHome();
+    }
     if (screen === 'question') catchUp(document.hasFocus());
   });
 
@@ -665,6 +671,9 @@
     return { mode: 'exam', started: saved.started, epoch: state.epoch, questions, answers, index: Math.min(before, questions.length - 1), results: [], timer: null };
   }
 
+  // Practice shows the right answers, so it keeps these for when nothing else is left (see also examQuestions).
+  const openExamQuestions = () => (examInProgress() || { questions: [] }).questions;
+
   /* ================================================================
    * Recording answers
    * ================================================================ */
@@ -704,6 +713,7 @@
       a.wrong++;
       if (countStreak) state.streak = 0;
       if (!state.mistakes.includes(q.id)) state.mistakes.push(q.id);
+      if (state.exam && state.exam.answers[q.id] != null) state.exam.wrongSince.push(q.id);
     }
     const cases = changeCases(right ? -amount : amount);
     return { cureBefore, cureAfter: curePct(), cases };
@@ -879,10 +889,10 @@
     renderHome(focus);
   }
 
-  // Leaving a run: only the exam asks first. A station run is saved after every answer.
+  // Leaving a run: only the exam asks first (its clock keeps running). Both are saved after every answer.
   function requestExit() {
     if (run && !run.ended && run.mode === 'exam') {
-      openExitConfirm();
+      askLeaveExam();
       return;
     }
     goHome();
@@ -1201,6 +1211,8 @@
     const urgentAt = run.mode === 'exam' ? 60 : 10;
     if (bar) bar.style.width = `${clamp((100 * secondsLeft) / run.timer.total, 0, 100)}%`;
     clockEl.textContent = clock(secondsLeft);
+    const leaving = document.getElementById('leave-left'); // the same clock, in the question before leaving the exam
+    if (leaving) leaving.textContent = clock(secondsLeft);
     strip.classList.toggle('is-urgent', secondsLeft <= urgentAt);
     if (secondsLeft <= urgentAt && secondsLeft > 0 && !run.warned) {
       run.warned = true;
@@ -1534,8 +1546,11 @@
     toast(`סבב ${state.round} התחיל`);
   }
 
+  let homeStale = false; // another tab saved while a sheet was open over home: it is drawn again once the sheet closes
+
   function renderHome(focus) {
     run = null;
+    homeStale = false;
     const cure = curePct();
     const day = Math.max(1, state.daysPlayed.length);
     const delta = state.casesToday.date === todayKey() ? state.casesToday.delta : 0;
@@ -1776,7 +1791,7 @@
   }
 
   // The mock exam: while it is still the open one, this tab takes over what the other one answered in it. Once it was
-  // handed in or left there (or the progress was reset), it is over here too, so it is never counted twice.
+  // handed in or given up there (or the progress was reset), it is over here too, so it is never counted twice.
   function catchUpExam(attended) {
     if (run.ended) return false;
     pullSaved();
@@ -1821,16 +1836,20 @@
 
   // A station run: per level (easy → hard) up to questionsPerRun questions, in random order, but questions
   // never seen before come first, then ones not answered right yet, so a replay (or a new round) brings new ones.
+  // The open exam's questions come last.
   function runQuestions(qs) {
-    const freshness = (q) => (state.mastered[q.id] ? 2 : state.attempts[q.id] ? 1 : 0);
+    const inExam = openExamQuestions();
+    const freshness = (q) => (inExam.includes(q) ? 3 : state.mastered[q.id] ? 2 : state.attempts[q.id] ? 1 : 0);
     return [1, 2, 3].flatMap((level) => shuffle(qs.filter((q) => q.level === level))
       .sort((a, b) => freshness(a) - freshness(b))
       .slice(0, CFG.perRun[level]));
   }
 
   // `list`: only these questions (the mistakes of one exam). Without it, everything that waits for a review.
+  // The open exam's questions come last.
   function startReview(list) {
-    const qs = list || openMistakes();
+    const inExam = openExamQuestions();
+    const qs = (list || openMistakes()).sort((a, b) => inExam.includes(a) - inExam.includes(b));
     if (!qs.length) return;
     run = { mode: 'review', questions: qs, index: 0, results: [] };
     showQuestion();
@@ -2232,7 +2251,7 @@
     const started = Math.max(Date.now(), state.examClosed + 1, state.exam ? state.exam.started + 1 : 0); // later than any before it, whatever the clock says
     // The exam clock is on unless the student turned "מבחן הדמה על זמן" off.
     const endsAt = state.examTimed ? Date.now() + qids.length * CFG.examSecondsPerQuestion * 1000 : 0;
-    state.exam = { started, endsAt, qids, answers: {}, at: qids[0] };
+    state.exam = { started, endsAt, qids, answers: {}, at: qids[0], wrongSince: [] };
     save();
     openExam(examInProgress());
   }
@@ -2263,25 +2282,75 @@
     return true;
   }
 
-  // Handed in, or left on purpose. The caller saves.
+  // Handed in, given up, or left before anything was answered. The caller saves.
   function closeExam() {
     state.examClosed = run.started;
     state.exam = null;
   }
 
+  // Leaving keeps the exam open, just as a reload does: the home screen offers it. With nothing answered there is
+  // nothing to keep (as when the time runs out), so the next exam is a new one.
+  function askLeaveExam() {
+    if (examOver()) return;
+    const kept = hasAnswers(state.exam);
+    const time = run.timer ? ` השעון ממשיך לרוץ בינתיים: נשארו <bdi dir="ltr" id="leave-left">${clock(run.timer.left())}</bdi>.` : '';
+    openSheet({
+      title: 'לצאת מהמבחן?',
+      describedBy: 'leave-text',
+      focus: '.btn--primary',
+      body: `<p class="sheet-text" id="leave-text">${kept
+        ? `המבחן והתשובות נשמרים, ואפשר להמשיך אחר כך ממסך הבית.${time}`
+        : 'עוד לא עניתם על אף שאלה, אז אין מה לשמור. בפעם הבאה יתחיל מבחן חדש.'}</p>
+        <div class="sheet-actions">
+          <button type="button" class="btn btn--ghost btn--grow" data-action="exam-leave">${kept ? 'יוצאים וממשיכים אחר כך' : 'יציאה מהמבחן'}</button>
+          <button type="button" class="btn btn--primary btn--grow" data-action="sheet-close">חזרה למבחן</button>
+        </div>
+        ${kept ? '<div class="sheet-aside"><button type="button" class="link-btn" data-action="exam-drop-ask">מחיקת המבחן והתשובות</button></div>' : ''}`
+    });
+  }
+
+  // Another tab may have answered since the question was shown, so what is saved now decides.
   function leaveExam() {
-    if (catchUp(true)) return;
+    if (examOver()) return;
+    if (!hasAnswers(state.exam)) {
+      closeExam();
+      save();
+    }
+    goHome();
+  }
+
+  // Giving the exam up can't be undone, so it asks once more.
+  function askDropExam() {
+    if (examOver()) return;
+    openSheet({
+      title: 'למחוק את המבחן?',
+      describedBy: 'drop-text',
+      focus: '.btn--primary',
+      body: `<p class="sheet-text" id="drop-text">התשובות שסימנתם יימחקו בלי ציון, ואי אפשר לבטל. אחר כך אפשר להתחיל מבחן חדש.</p>
+        <div class="sheet-actions">
+          <button type="button" class="btn btn--danger btn--grow" data-action="exam-drop">כן, למחוק</button>
+          <button type="button" class="btn btn--primary btn--grow" data-action="sheet-close">חזרה למבחן</button>
+        </div>`
+    });
+  }
+
+  function dropExam() {
+    if (examOver()) return;
     closeExam();
     save();
     goHome();
+    toast('המבחן נמחק');
   }
 
   // Like the real exam: questions from every station, in station (lesson) order, easy → hard
   // within a station. Stations take turns (in random order) so all of them are represented, and
-  // each station's turns go round its levels, so it gives an easy, a medium and a hard one.
+  // each station's turns go round its levels, so it gives an easy, a medium and a hard one. Questions that still
+  // wait in a saved station run come last: that run would show their answers while the exam is open.
   function examQuestions() {
+    const waiting = new Set(Object.values(state.stationRuns).flatMap((r) => r.qids.filter((id) => !r.answers[id])));
     const pools = shuffle(playableStations().map((st) => {
-      const byLevel = shuffle([1, 2, 3].map((level) => shuffle(stationQuestions(st.id).filter((q) => q.level === level))));
+      const byLevel = shuffle([1, 2, 3].map((level) => shuffle(stationQuestions(st.id).filter((q) => q.level === level))
+        .sort((a, b) => waiting.has(b.id) - waiting.has(a.id)))); // taken from the end
       const pool = [];
       while (byLevel.some((l) => l.length)) byLevel.forEach((l) => { if (l.length) pool.push(l.pop()); });
       return pool;
@@ -2363,9 +2432,12 @@
     if (sheet) closeSheet();
     run.ended = true;
     run.results = run.questions.map((q, i) => ({ q, chosen: run.answers[i], right: run.answers[i] === q.answer }));
+    // A mistake made in practice after the answer here is newer: it still waits, also when this answer was right.
+    const newer = state.mistakes.filter((id) => state.exam.wrongSince.includes(id));
     // Closed and counted in one save, so no reload or other tab can count it again.
     closeExam();
     run.results.forEach((r) => countAnswer(r.q, r.right, false));
+    state.mistakes = [...new Set(state.mistakes.concat(newer))];
     const right = run.results.filter((r) => r.right).length;
     const score = Math.round((100 * right) / run.results.length);
     const prevBest = state.examBest;
@@ -2499,12 +2571,13 @@
 
   let sheet = null; // { el, onClose, returnFocus, explainIndex (an explanation sheet: its result's index) }
 
+  // `focus`: what gets the focus instead of the title. `describedBy`: the id of the text a screen reader then says too.
   function openSheet(opts) {
     const returnFocus = sheet ? sheet.returnFocus : document.activeElement;
     if (sheet) closeSheet(true);
     const el = document.createElement('div');
     el.className = 'sheet-backdrop';
-    el.innerHTML = `<div class="sheet${opts.wide ? ' sheet--wide' : ''}" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+    el.innerHTML = `<div class="sheet${opts.wide ? ' sheet--wide' : ''}" role="dialog" aria-modal="true" aria-labelledby="sheet-title"${opts.describedBy ? ` aria-describedby="${opts.describedBy}"` : ''}>
         <div class="sheet-grip" aria-hidden="true"></div>
         <div class="sheet-head">
           <h2 class="sheet-title" id="sheet-title" tabindex="-1">${esc(opts.title)}</h2>
@@ -2532,6 +2605,7 @@
     app.inert = false;
     if (s.onClose) s.onClose();
     if (!replacing && s.returnFocus && document.contains(s.returnFocus)) s.returnFocus.focus({ preventScroll: true });
+    if (!replacing && homeStale) redrawHome();
     if (!replacing) releaseHistory();
   }
 
@@ -2568,18 +2642,6 @@
       title: 'רמז',
       body: `<div class="hint-box"><span class="why-icon">${icon('bulb', 22)}</span><p>${fmt(q.hint)}</p></div>
         <div class="sheet-actions"><button type="button" class="btn btn--primary btn--grow" data-action="sheet-close">הבנתי, חוזרים לניסוי</button></div>`
-    });
-  }
-
-  // Only the mock exam asks before leaving (its clock keeps running meanwhile).
-  function openExitConfirm() {
-    openSheet({
-      title: 'לצאת מהמבחן?',
-      body: `<p class="sheet-text">התשובות שסימנתם לא יישמרו.</p>
-        <div class="sheet-actions">
-          <button type="button" class="btn btn--danger btn--grow" data-action="confirm-exit">יציאה מהמבחן</button>
-          <button type="button" class="btn btn--primary btn--grow" data-action="sheet-close">חזרה למבחן</button>
-        </div>`
     });
   }
 
@@ -2993,10 +3055,9 @@
     'r-run': () => runR(),
     'r-copy': (el) => copyCode(el),
     'sheet-close': () => closeSheet(),
-    'confirm-exit': () => {
-      closeSheet(true);
-      leaveExam();
-    },
+    'exam-leave': () => leaveExam(),
+    'exam-drop-ask': () => askDropExam(),
+    'exam-drop': () => dropExam(),
     'new-round-ask': () => askNewRound(),
     'new-round': () => newRound(),
     'reset-ask': () => askReset(),

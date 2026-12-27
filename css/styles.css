@@ -1194,7 +1194,16 @@ code.rr-code {
 .sheet-body { display: flex; flex-direction: column; gap: 12px; }
 .sheet-text { font-size: 15px; line-height: 1.5; color: var(--ink-2); }
 .sheet-actions { display: flex; gap: 10px; }
-.sheet-actions .btn { padding: 0 12px; }
+.sheet-actions .btn { padding: 0 12px; text-wrap: balance; }
+/* A rare choice, kept apart from the buttons above it. */
+.sheet-aside {
+  display: flex;
+  justify-content: center;
+  margin-top: 4px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+.sheet-aside .link-btn { margin: 0; color: var(--muted); text-decoration: underline; text-underline-offset: 4px; }
 @keyframes sheet-up {
   from { transform: translateY(40px); opacity: 0.4; }
 }
