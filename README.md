@@ -39,6 +39,12 @@ The game keeps nothing in its address (no query string), so the address carries 
 `https://itaigree.github.io`, so opening `index.html` on your computer, local servers, tests and copies of the game on
 other sites aren't counted. "spa" is `false`: one page view per page load.
 
+Browsers run by a program (`navigator.webdriver`), like the ones that check the game during development, aren't counted
+either.
+
+- **Leave out your own phone or computer:** open [this link](https://itaigree.github.io/Animalstoothbrush/?count=off) on it
+  once. The mark it saves in the browser (`noVisitCount`) covers all the apps on `itaigree.github.io`; the same link with
+  `count=on` removes it.
 - **New token:** in [Cloudflare](https://dash.cloudflare.com) go to *Web Analytics*, open the site for
   `itaigree.github.io` (or *Add a site* with that hostname, no `https://` and no path), copy only the value of `token`
   from the snippet, and paste it into `var token = '...'` in `index.html`.
@@ -46,7 +52,7 @@ other sites aren't counted. "spa" is `false`: one page view per page load.
 - **Custom domain:** if the game ever moves to its own domain, add a Cloudflare site for that hostname, then change
   both `var token` and `var host` in `index.html`.
 
-**Check that it works:** open the live game, then in the browser's developer tools (Network tab) you should see
+**Check that it works:** open the live game on a device that isn't left out, then in the browser's developer tools (Network tab) you should see
 `beacon.min.js` load from `static.cloudflareinsights.com` and a request to `cloudflareinsights.com/cdn-cgi/rum`.
 The visit shows up in Cloudflare's Web Analytics within a few minutes (filter by path `/introrgame/`). Ad blockers
 block the counter too, so the real number of visits is a bit higher.
