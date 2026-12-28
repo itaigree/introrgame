@@ -19,6 +19,9 @@ them) is in the game.
 Progress is saved in each student's own browser. Answers and progress are never sent anywhere. The only thing the
 published game sends is an anonymous visit count (next section).
 
+The "קנה לי קפה!" button at the end of the "איך משחקים?" sheet opens a payment to the owner in bit. The link is `coffeeUrl` in
+`js/config.js`; while it's empty there is no button.
+
 ## Visit count
 
 GitHub Pages keeps no visitor numbers, so the published game counts visits with

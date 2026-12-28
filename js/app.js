@@ -93,6 +93,7 @@
     copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/>',
     play: '<path d="M7 5v14l11-7z"/>',
     trophy: '<path d="M8 21h8M12 17v4"/><path d="M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M17 5h3v2a3 3 0 0 1-3 3M7 5H4v2a3 3 0 0 0 3 3"/>',
+    coffee: '<path d="M4 9h13v7a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4z"/><path d="M17 10.5h1.5a2.5 2.5 0 0 1 0 5H17M8 3v2.5M13 3v2.5"/>',
     send: '<path d="M12 19V5M6 11l6-6 6 6"/>',
     bug: '<path d="M8.5 9.5a3.5 3.5 0 0 1 7 0V15a3.5 3.5 0 0 1-7 0z"/><path d="M12 9.5V18.5M4 13h4.5M15.5 13H20M5 8l3.5 2M19 8l-3.5 2M5 18.5l3.5-2M19 18.5l-3.5-2M10 6.5 8.5 4.5M14 6.5l1.5-2"/>',
     eye: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/>'
@@ -2716,6 +2717,7 @@
           <button type="button" class="switch" role="switch" aria-checked="${state.sound}" aria-label="צלילים" data-action="sound"><span class="switch-knob"></span></button>
         </div>
         <div class="setting setting--reset" id="reset-area">${resetAreaHTML()}</div>
+        ${typeof RAW.coffeeUrl === 'string' && RAW.coffeeUrl ? `<a class="btn btn--ghost btn--small coffee" href="${esc(RAW.coffeeUrl)}" target="_blank" rel="noopener noreferrer">${icon('coffee', 18)}קנה לי קפה!</a>` : ''}
         <p class="credit">השאלות מבוססות על חומר התרגולים של שבועות <bdi dir="ltr">1–7</bdi>.</p>`
     });
   }
