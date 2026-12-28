@@ -31,12 +31,16 @@
      * The token is public by design. It belongs to the Cloudflare site for itaigree.github.io, so the counter
      * loads only there and only on https: local runs, tests and copies of the game on other sites aren't counted.
      * Empty token = counter off. "spa": false: one page view per page load (the game's pushState only guards
-     * the back button, it never changes the address).
+     * the back button, it never changes the address). Browsers run by a program and the owner's own devices
+     * aren't counted either.
      */
     (function () {
       var token = '4864148512d8457ba7273e41117cb49d';
       var host = 'itaigree.github.io';
       if (!token || location.protocol !== 'https:' || location.hostname !== host) return;
+      var skip = navigator.webdriver;
+      try { skip = skip || localStorage.getItem('noVisitCount'); } catch (e) {}
+      if (skip) return;
       var script = document.createElement('script');
       script.defer = true;
       script.src = 'https://static.cloudflareinsights.com/beacon.min.js';
