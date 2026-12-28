@@ -2717,9 +2717,23 @@
           <button type="button" class="switch" role="switch" aria-checked="${state.sound}" aria-label="צלילים" data-action="sound"><span class="switch-knob"></span></button>
         </div>
         <div class="setting setting--reset" id="reset-area">${resetAreaHTML()}</div>
-        ${typeof RAW.coffeeUrl === 'string' && RAW.coffeeUrl ? `<a class="btn btn--ghost btn--small coffee" href="${esc(RAW.coffeeUrl)}" target="_blank" rel="noopener noreferrer">${icon('coffee', 18)}קנה לי קפה!</a>` : ''}
+        ${coffeeHTML()}
         <p class="credit">השאלות מבוססות על חומר התרגולים של שבועות <bdi dir="ltr">1–7</bdi>.</p>`
     });
+  }
+
+  // bit opens its link only on a phone; on a computer the button shows the link as a QR code.
+  function coffeeHTML() {
+    if (typeof RAW.coffeeUrl !== 'string' || !RAW.coffeeUrl) return '';
+    const label = `${icon('coffee', 18)}קנה לי קפה!`;
+    if (/Android|iPhone|iPad|iPod/.test(navigator.userAgent)) {
+      return `<a class="btn btn--ghost btn--small coffee" href="${esc(RAW.coffeeUrl)}" target="_blank" rel="noopener noreferrer">${label}</a>`;
+    }
+    return `<details class="coffee" ontoggle="this.open && this.scrollIntoView({ block: 'nearest' })">
+          <summary class="btn btn--ghost btn--small">${label}</summary>
+          <svg viewBox="0 0 41 41" shape-rendering="crispEdges" role="img" aria-label="קוד QR לתשלום ב-bit"><path stroke="#000" d="${esc(RAW.coffeeQr)}"/></svg>
+          <p class="sheet-text">סרקו בטלפון כדי לשלם ב-bit</p>
+        </details>`;
   }
 
   function resetAreaHTML() {
