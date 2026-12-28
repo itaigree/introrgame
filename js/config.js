@@ -46,6 +46,9 @@ window.GAME_CONFIG = {
   // The story that ties the stations together (shown in the "איך משחקים?" sheet).
   story: 'נגיף מסתורי מתפשט בעיר, ואתם צוות המעבדה שמכין את התרופה. כל תחנה היא שלב בדרך: נרשמים למעבדה, אוספים דגימות, בודקים אותן במיקרוסקופ, שומרים אותן במקפיא, מפעילים את הרובוט ואת מכונת הבדיקות, ובסוף מייצרים את התרופה.',
 
+  // "קנה לי קפה!" at the end of the "איך משחקים?" sheet: the owner's PayPal link. '' = no button.
+  coffeeUrl: '',
+
   // Icons: clipboard, tube, microscope, table, robot, machine, loop
   // story.intro is shown when a station is opened for the first time in a round; story.done when it is completed.
   stations: [
